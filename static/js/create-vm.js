@@ -51,7 +51,7 @@ export function createVmForm() {
         if (data.error || !Array.isArray(data)) { this.storages = []; return; }
         this.storages = data.map(s => ({
           value: s.storage,
-          label: `${s.storage} (${s.type})${s.available_gb !== undefined ? ` - ${s.available_gb} GB free` : ''}`,
+          label: `${s.storage} (${s.type})${s.available_gb !== undefined ? ` - 剩余 ${s.available_gb} GB` : ''}`,
           available_gb: s.available_gb ?? 0,
         }));
         const usable = this.storages.filter(s => s.available_gb >= 10);
@@ -73,7 +73,7 @@ export function createVmForm() {
         const data = await window.ProxUtils.apiJson(`/api/node/${this.node}/templates`);
         if (data.error) { this.templates = []; this.osTemplates = []; return; }
         if (this.vmType === 'qemu') {
-          this.templates = (data.qemu || []).map(t => ({ value: t.vmid, label: t.name || `Template VM ${t.vmid}` }));
+          this.templates = (data.qemu || []).map(t => ({ value: t.vmid, label: t.name || `模板虚拟机 ${t.vmid}` }));
         } else {
           this.osTemplates = (data.lxc || []).map(t => ({ value: t.volid, label: t.volid.split('/').pop() }));
         }
@@ -115,7 +115,7 @@ export function createVmForm() {
         this.vmidValid = null;
         return;
       }
-      this.vmidMsg = 'Checking…';
+      this.vmidMsg = '检查中…';
       this.vmidCls = 'text-muted';
       this.vmidValid = null;
       try {
@@ -125,11 +125,11 @@ export function createVmForm() {
           this.vmidCls = 'text-warning';
           this.vmidValid = null;
         } else if (data.available) {
-          this.vmidMsg = 'VMID is available';
+          this.vmidMsg = 'VMID 可用';
           this.vmidCls = 'text-success';
           this.vmidValid = true;
         } else {
-          this.vmidMsg = data.reason + (data.name ? ` (${data.name} on ${data.node})` : '');
+          this.vmidMsg = data.reason + (data.name ? ` (${data.name} 位于 ${data.node})` : '');
           this.vmidCls = 'text-danger';
           this.vmidValid = false;
         }

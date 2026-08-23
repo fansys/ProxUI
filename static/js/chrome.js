@@ -7,10 +7,10 @@ import * as ProxUtils from "./utils.js";
 
 function jobStatusInfo(status) {
   switch (status) {
-    case "queued":    return { color: "secondary", icon: "bi-clock", label: "Queued" };
-    case "running":   return { color: "primary", icon: "bi-hourglass-split", label: "Running" };
-    case "completed": return { color: "success", icon: "bi-check-circle", label: "Done" };
-    case "failed":    return { color: "danger", icon: "bi-x-circle", label: "Failed" };
+    case "queued":    return { color: "secondary", icon: "bi-clock", label: "排队中" };
+    case "running":   return { color: "primary", icon: "bi-hourglass-split", label: "运行中" };
+    case "completed": return { color: "success", icon: "bi-check-circle", label: "已完成" };
+    case "failed":    return { color: "danger", icon: "bi-x-circle", label: "失败" };
     default:          return { color: "secondary", icon: "", label: status };
   }
 }
@@ -58,24 +58,24 @@ export function globalJobs() {
     async showDetails(jobId) {
       try {
         const job = await ProxUtils.apiJson(`/api/jobs/${jobId}`);
-        if (job.error && !job.steps) { ProxUtils.notify("Job not found", "error"); return; }
+        if (job.error && !job.steps) { ProxUtils.notify("未找到该任务", "error"); return; }
         this.selectedJob = job;
         this.detailsOpen = true;
       } catch (e) {
-        ProxUtils.notify("Error loading job details: " + e.message, "error");
+        ProxUtils.notify("加载任务详情出错：" + e.message, "error");
       }
     },
 
     closeDetails() { this.detailsOpen = false; this.selectedJob = null; },
 
     async deleteJob(jobId) {
-      if (!confirm("Delete this job from the list?")) return;
+      if (!confirm("确定要从列表中删除该任务吗？")) return;
       try {
         const r = await ProxUtils.apiJson(`/api/jobs/${jobId}`, { method: "DELETE" });
         if (r.success) { this.closeDetails(); this.load(); }
-        else ProxUtils.notify(r.error || "Failed to delete job", "error");
+        else ProxUtils.notify(r.error || "删除任务失败", "error");
       } catch (e) {
-        ProxUtils.notify("Error deleting job: " + e.message, "error");
+        ProxUtils.notify("删除任务出错：" + e.message, "error");
       }
     },
 
@@ -131,8 +131,8 @@ export function clusterSwitcher(currentId, currentName, knownIds) {
     async switchTo(clusterId, clusterName = null, auto = false) {
       if (!auto) {
         this.switching = true;
-        this.switchingText = "Switching to cluster…";
-        this.currentName = clusterName || "Switching…";
+        this.switchingText = "正在切换集群…";
+        this.currentName = clusterName || "切换中…";
       }
       try {
         const data = await ProxUtils.apiJson(`/api/switch-cluster/${clusterId}`, { method: "POST" });
@@ -141,15 +141,15 @@ export function clusterSwitcher(currentId, currentName, knownIds) {
             localStorage.setItem("selectedClusterId", clusterId);
             localStorage.setItem("selectedClusterName", data.cluster.name);
           } catch (_) {}
-          if (!auto) ProxUtils.notify(`Switched to ${data.cluster.name}`, "success");
+          if (!auto) ProxUtils.notify(`已切换到 ${data.cluster.name}`, "success");
           setTimeout(() => window.location.reload(), auto ? 200 : 800);
         } else {
           this.switching = false;
-          if (!auto) ProxUtils.notify(data.error || "Failed to switch cluster", "error");
+          if (!auto) ProxUtils.notify(data.error || "切换集群失败", "error");
         }
       } catch (e) {
         this.switching = false;
-        if (!auto) ProxUtils.notify("Network error while switching cluster", "error");
+        if (!auto) ProxUtils.notify("切换集群时发生网络错误", "error");
       }
     },
 
