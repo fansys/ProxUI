@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Create - Proxmox Manager{% endblock %}
+{% block title %}创建 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div class="mb-4">
-    <div class="sec-title">Create VM or Container</div>
-    <div class="sec-sub">Configure a new virtual machine or LXC container on the cluster</div>
+    <div class="sec-title">创建虚拟机或容器</div>
+    <div class="sec-sub">在集群上配置一个新的虚拟机或 LXC 容器</div>
 </div>
 
 <div class="row g-3" x-data="createVmForm()">
@@ -16,20 +16,20 @@
 
                     <!-- Type Selection -->
                     <div class="field">
-                        <label for="type">Type</label>
+                        <label for="type">类型</label>
                         <select class="inp" id="type" name="type" required
                                 x-model="vmType" @change="onTypeChange()">
-                            <option value="qemu">Virtual Machine (KVM)</option>
-                            <option value="lxc">Container (LXC)</option>
+                            <option value="qemu">虚拟机 (KVM)</option>
+                            <option value="lxc">容器 (LXC)</option>
                         </select>
                     </div>
 
                     <!-- Node Selection -->
                     <div class="field">
-                        <label for="node">Node</label>
+                        <label for="node">节点</label>
                         <select class="inp" id="node" name="node" required
                                 x-model="node" @change="onNodeChange()">
-                            <option value="">Select node...</option>
+                            <option value="">选择节点…</option>
                             {% for node in nodes %}
                             <option value="{{ node }}">{{ node }}</option>
                             {% endfor %}
@@ -38,19 +38,19 @@
 
                     <!-- Creation Method -->
                     <div class="field">
-                        <label for="creation_method">Creation Method</label>
+                        <label for="creation_method">创建方式</label>
                         <select class="inp" id="creation_method" name="creation_method"
                                 x-model="creationMethod" @change="onMethodChange()">
-                            <option value="blank">Create Blank VM/Container</option>
-                            <option value="template">Use Template</option>
+                            <option value="blank">创建空白虚拟机/容器</option>
+                            <option value="template">使用模板</option>
                         </select>
                     </div>
 
                     <!-- Template Selection -->
                     <div class="field" x-show="creationMethod === 'template'">
-                        <label for="template">Template</label>
+                        <label for="template">模板</label>
                         <select class="inp" id="template" name="template" x-model="selectedTemplate">
-                            <option value="">Select template...</option>
+                            <option value="">选择模板…</option>
                             <template x-for="t in templates" :key="t.value">
                                 <option :value="t.value" x-text="t.label"></option>
                             </template>
@@ -61,7 +61,7 @@
                     <div class="field">
                         <label for="vmid">VM ID</label>
                         <input type="number" class="inp" id="vmid" name="vmid"
-                               min="100" max="999999" required placeholder="e.g., 100"
+                               min="100" max="999999" required placeholder="例如：100"
                                x-model="vmid"
                                @input="scheduleVmidCheck()"
                                :class="vmidValid === true ? 'is-valid' : vmidValid === false ? 'is-invalid' : ''">
@@ -69,16 +69,16 @@
                     </div>
 
                     <div class="field">
-                        <label for="name">Name</label>
+                        <label for="name">名称</label>
                         <input type="text" class="inp" id="name" name="name"
-                               required placeholder="e.g., my-server">
+                               required placeholder="例如：my-server">
                     </div>
 
                     <!-- Hardware Resources -->
                     <div class="row">
                         <div class="col-md-4">
                             <div class="field">
-                                <label for="cores">CPU Cores</label>
+                                <label for="cores">CPU 核心数</label>
                                 <input type="number" class="inp" id="cores" name="cores"
                                        min="1" max="128" value="2" required>
                             </div>
@@ -86,7 +86,7 @@
 
                         <div class="col-md-4">
                             <div class="field">
-                                <label for="memory">Memory (MB)</label>
+                                <label for="memory">内存 (MB)</label>
                                 <input type="number" class="inp" id="memory" name="memory"
                                        min="512" max="524288" value="2048" step="512" required>
                             </div>
@@ -94,7 +94,7 @@
 
                         <div class="col-md-4" x-show="vmType === 'qemu'">
                             <div class="field">
-                                <label for="sockets">CPU Sockets</label>
+                                <label for="sockets">CPU 插槽数</label>
                                 <input type="number" class="inp" id="sockets" name="sockets"
                                        min="1" max="4" value="1" :required="vmType === 'qemu'">
                             </div>
@@ -103,10 +103,10 @@
 
                     <!-- Storage -->
                     <div class="field">
-                        <label for="storage">Storage</label>
+                        <label for="storage">存储</label>
                         <select class="inp" id="storage" name="storage" required
                                 x-model="selectedStorage">
-                            <option value="">Select storage...</option>
+                            <option value="">选择存储…</option>
                             <template x-for="s in storages" :key="s.value">
                                 <option :value="s.value" x-text="s.label"></option>
                             </template>
@@ -114,16 +114,16 @@
                     </div>
 
                     <div class="field">
-                        <label for="disk_size">Disk Size (GB)</label>
+                        <label for="disk_size">磁盘大小 (GB)</label>
                         <input type="number" class="inp" id="disk_size" name="disk_size"
                                min="1" max="2048" value="20" required>
                     </div>
 
                     <!-- Network -->
                     <div class="field">
-                        <label for="bridge">Network Bridge</label>
+                        <label for="bridge">网络桥接</label>
                         <select class="inp" id="bridge" name="bridge" x-model="selectedBridge">
-                            <option value="">Select network bridge...</option>
+                            <option value="">选择网络桥接…</option>
                             <template x-for="b in bridges" :key="b.value">
                                 <option :value="b.value" x-text="b.label"></option>
                             </template>
@@ -132,33 +132,33 @@
 
                     <!-- VM-specific: ISO -->
                     <div class="field" x-show="vmType === 'qemu'">
-                        <label for="iso">ISO Image (Optional)</label>
+                        <label for="iso">ISO 镜像（可选）</label>
                         <select class="inp" id="iso" name="iso" x-model="selectedIso">
-                            <option value="">No ISO (blank VM)</option>
+                            <option value="">无 ISO（空白虚拟机）</option>
                             <template x-for="iso in isos" :key="iso.value">
                                 <option :value="iso.value" x-text="iso.label"></option>
                             </template>
                         </select>
-                        <div class="hint">Select an ISO image to attach to the VM for OS installation</div>
+                        <div class="hint">选择要挂载到虚拟机上用于安装操作系统的 ISO 镜像</div>
                     </div>
 
                     <!-- VM-specific: QEMU guest agent -->
                     <div class="field" x-show="vmType === 'qemu'">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" id="agent" name="agent" value="1">
-                            <label class="form-check-label" for="agent">Enable QEMU guest agent</label>
+                            <label class="form-check-label" for="agent">启用 QEMU guest agent</label>
                         </div>
                         <div class="hint">
-                            Leave off unless <code>qemu-guest-agent</code> is installed in the guest — enabling it
-                            without the agent running makes detail pages slow to load.
+                            除非来宾机内已安装 <code>qemu-guest-agent</code>，否则请保持关闭——在 agent
+                            未运行的情况下启用此选项会导致详情页加载缓慢。
                         </div>
                     </div>
 
                     <!-- Container-specific: OS Template -->
                     <div class="field" x-show="vmType === 'lxc'">
-                        <label for="ostemplate">OS Template</label>
+                        <label for="ostemplate">操作系统模板</label>
                         <select class="inp" id="ostemplate" name="ostemplate" x-model="selectedOsTemplate">
-                            <option value="">Select OS template...</option>
+                            <option value="">选择操作系统模板…</option>
                             <template x-for="t in osTemplates" :key="t.value">
                                 <option :value="t.value" x-text="t.label"></option>
                             </template>
@@ -167,8 +167,8 @@
 
                     <div class="divider my-4"></div>
                     <div class="d-flex gap-2 justify-content-end">
-                        <a href="{{ url_for('vms') }}" class="btn-x ghost">Cancel</a>
-                        <button type="submit" class="btn-x primary"><i class="bi bi-plus-lg"></i> Create</button>
+                        <a href="{{ url_for('vms') }}" class="btn-x ghost">取消</a>
+                        <button type="submit" class="btn-x primary"><i class="bi bi-plus-lg"></i> 创建</button>
                     </div>
                 </form>
             </div>
@@ -177,15 +177,15 @@
 
     <div class="col-12 col-xl-4" x-cloak>
         <div class="card-x">
-            <div class="cx-head"><i class="bi bi-clipboard-check" style="color:var(--accent)"></i><span class="cx-title">Configuration</span></div>
+            <div class="cx-head"><i class="bi bi-clipboard-check" style="color:var(--accent)"></i><span class="cx-title">配置概览</span></div>
             <div class="cx-body">
-                <div class="summary-row"><span class="k">Type</span><span class="v" x-text="vmType === 'qemu' ? 'VM (KVM)' : 'Container (LXC)'"></span></div>
-                <div class="summary-row"><span class="k">Node</span><span class="v" x-text="node || '—'"></span></div>
+                <div class="summary-row"><span class="k">类型</span><span class="v" x-text="vmType === 'qemu' ? '虚拟机 (KVM)' : '容器 (LXC)'"></span></div>
+                <div class="summary-row"><span class="k">节点</span><span class="v" x-text="node || '—'"></span></div>
                 <div class="summary-row"><span class="k">VM ID</span><span class="v mono" x-text="vmid || '—'"></span></div>
-                <div class="summary-row"><span class="k">Storage</span><span class="v" x-text="selectedStorage || '—'"></span></div>
-                <div class="summary-row" x-show="vmType === 'qemu'"><span class="k">Bridge</span><span class="v" x-text="selectedBridge || '—'"></span></div>
-                <div class="summary-row" x-show="vmType === 'qemu' && creationMethod !== 'template'"><span class="k">ISO</span><span class="v" x-text="selectedIso || 'None'"></span></div>
-                <div class="summary-row" x-show="vmType === 'lxc'"><span class="k">OS Template</span><span class="v" x-text="selectedOsTemplate || '—'"></span></div>
+                <div class="summary-row"><span class="k">存储</span><span class="v" x-text="selectedStorage || '—'"></span></div>
+                <div class="summary-row" x-show="vmType === 'qemu'"><span class="k">网络桥接</span><span class="v" x-text="selectedBridge || '—'"></span></div>
+                <div class="summary-row" x-show="vmType === 'qemu' && creationMethod !== 'template'"><span class="k">ISO</span><span class="v" x-text="selectedIso || '无'"></span></div>
+                <div class="summary-row" x-show="vmType === 'lxc'"><span class="k">操作系统模板</span><span class="v" x-text="selectedOsTemplate || '—'"></span></div>
             </div>
         </div>
     </div>

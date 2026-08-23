@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 
-{% block title %}500 - Server Error{% endblock %}
+{% block title %}500 - 服务器错误{% endblock %}
 
 {% block content %}
 <div class="row">
     <div class="col-md-6 mx-auto text-center mt-5">
         <h1 class="display-1">500</h1>
-        <h2>Internal Server Error</h2>
-        <p class="lead">Something went wrong on our end.</p>
+        <h2>服务器内部错误</h2>
+        <p class="lead">服务器出现了一些问题。</p>
         <a href="{{ url_for('index') }}" class="btn btn-primary">
-            <i class="bi bi-house"></i> Go to Dashboard
+            <i class="bi bi-house"></i> 返回首页
         </a>
     </div>
 </div>

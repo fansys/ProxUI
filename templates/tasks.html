@@ -1,53 +1,53 @@
 {% extends "base.html" %}
 
-{% block title %}Tasks - Proxmox Manager{% endblock %}
+{% block title %}任务 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div x-data="tasksPage()">
     <div class="d-flex align-items-center flex-wrap gap-3 mb-3">
         <div class="me-auto">
-            <div class="sec-title">Recent Tasks</div>
-            <div class="sec-sub">Cluster-wide task log</div>
+            <div class="sec-title">最近任务</div>
+            <div class="sec-sub">集群范围任务日志</div>
         </div>
         <button class="btn-x" @click="refresh()" :disabled="loading">
-            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> Refresh
+            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> 刷新
         </button>
     </div>
 
     <div class="card-x">
         <div class="cx-head flex-wrap gap-2">
             <div class="seg">
-                <button :class="{on:filter==='all'}" @click="filter='all'; applyFilter()">All</button>
-                <button :class="{on:filter==='running'}" @click="filter='running'; applyFilter()">Running</button>
-                <button :class="{on:filter==='ok'}" @click="filter='ok'; applyFilter()">Completed</button>
-                <button :class="{on:filter==='error'}" @click="filter='error'; applyFilter()">Failed</button>
+                <button :class="{on:filter==='all'}" @click="filter='all'; applyFilter()">全部</button>
+                <button :class="{on:filter==='running'}" @click="filter='running'; applyFilter()">运行中</button>
+                <button :class="{on:filter==='ok'}" @click="filter='ok'; applyFilter()">已完成</button>
+                <button :class="{on:filter==='error'}" @click="filter='error'; applyFilter()">失败</button>
             </div>
             <div class="seg ms-auto">
-                <button :class="{on:limit===50}" @click="limit=50; load()">Last 50</button>
-                <button :class="{on:limit===100}" @click="limit=100; load()">Last 100</button>
-                <button :class="{on:limit===200}" @click="limit=200; load()">Last 200</button>
+                <button :class="{on:limit===50}" @click="limit=50; load()">最近 50 条</button>
+                <button :class="{on:limit===100}" @click="limit=100; load()">最近 100 条</button>
+                <button :class="{on:limit===200}" @click="limit=200; load()">最近 200 条</button>
             </div>
         </div>
         <div class="cx-body flush tbl-scroll">
             <template x-if="loading && filteredTasks.length === 0">
-                <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading tasks...</div>
+                <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载任务…</div>
             </template>
             <template x-if="error">
-                <div class="text-danger p-4"><i class="bi bi-exclamation-triangle"></i> Error loading tasks</div>
+                <div class="text-danger p-4"><i class="bi bi-exclamation-triangle"></i> 加载任务出错</div>
             </template>
             <template x-if="!loading && !error && filteredTasks.length === 0">
                 <div class="empty-hint">
                     <i class="bi bi-info-circle"></i>
-                    <span x-text="filter === 'all' ? 'No tasks found' : 'No tasks match the current filter'"></span>
+                    <span x-text="filter === 'all' ? '未找到任务' : '没有任务符合当前过滤条件'"></span>
                 </div>
             </template>
             <table class="tbl" x-show="filteredTasks.length > 0">
-                <thead><tr><th>Status</th><th>Task</th><th>Node</th><th>User</th><th>Start time</th><th class="num">Duration</th></tr></thead>
+                <thead><tr><th>状态</th><th>任务</th><th>节点</th><th>用户</th><th>开始时间</th><th class="num">耗时</th></tr></thead>
                 <tbody>
                     <template x-for="task in filteredTasks" :key="task.upid || (task.node + task.type + task.starttime)">
                         <tr>
                             <td>
-                                <span class="pill" :class="pillCls(task)" x-text="task.status || (task.endtime ? 'unknown' : 'running')"></span>
+                                <span class="pill" :class="pillCls(task)" x-text="task.status || (task.endtime ? '未知' : '运行中')"></span>
                             </td>
                             <td>
                                 <div class="nm" x-text="taskName(task)"></div>
@@ -58,7 +58,7 @@
                                     </div>
                                 </template>
                             </td>
-                            <td class="text-muted-2" x-text="task.node || 'Unknown'"></td>
+                            <td class="text-muted-2" x-text="task.node || '未知'"></td>
                             <td class="text-muted-2 mono" style="font-size:12px" x-text="task.user || ''"></td>
                             <td class="text-muted-2 mono" style="font-size:12px" x-text="fmtDateTime(task.starttime)"></td>
                             <td class="num mono text-muted-2" x-text="taskDuration(task)"></td>

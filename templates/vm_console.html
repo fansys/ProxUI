@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Console - {{ vm_name }} | Proxmox Manager</title>
+    <title>控制台 - {{ vm_name }} - Proxmox 管理器</title>
     <script>
         window.PROXUI_CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
@@ -323,7 +323,7 @@
         <!-- Toolbar -->
         <div id="console-toolbar" class="vnc-bar">
             <div id="console-status" class="vnc-left">
-                <a href="{{ url_for('vm_detail', node=node, vmid=vmid) }}" class="btn btn-sm btn-outline-secondary" title="Back to VM">
+                <a href="{{ url_for('vm_detail', node=node, vmid=vmid) }}" class="btn btn-sm btn-outline-secondary" title="返回虚拟机">
                     <i class="bi bi-arrow-left"></i>
                 </a>
                 <span class="status-indicator connecting" id="status-indicator"></span>
@@ -331,32 +331,32 @@
                     <span class="vm-name">{{ vm_name }}</span>
                     <span class="text-muted">({{ vmid }})</span>
                 </span>
-                <span id="connection-text" class="text-muted small">Connecting...</span>
+                <span id="connection-text" class="text-muted small">连接中...</span>
             </div>
             <div class="toolbar-actions vnc-tools">
                 <span class="kbd-hint">
                     <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Del</kbd>
                 </span>
-                <button class="btn btn-sm btn-outline-danger" @click="sendCtrlAltDel()" title="Send Ctrl+Alt+Del">
+                <button class="btn btn-sm btn-outline-danger" @click="sendCtrlAltDel()" title="发送 Ctrl+Alt+Del">
                     <i class="bi bi-x-octagon"></i>
                 </button>
                 <button class="btn btn-sm btn-outline-info" id="vkbToggleBtn"
-                        @click="toggleVirtualKeyboard()" title="Virtual Keyboard"
+                        @click="toggleVirtualKeyboard()" title="虚拟键盘"
                         :class="{ 'active': keyboardVisible }">
                     <i class="bi bi-keyboard-fill"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-secondary" @click="pasteToVM()" title="Paste to VM">
+                <button class="btn btn-sm btn-outline-secondary" @click="pasteToVM()" title="粘贴到虚拟机">
                     <i class="bi bi-clipboard-plus"></i>
                 </button>
                 <button class="btn btn-sm btn-outline-secondary" id="copyFromVmBtn"
-                        @click="copyFromVM()" title="Copy from VM"
+                        @click="copyFromVM()" title="从虚拟机复制"
                         :class="vmClipboardAvailable ? 'btn-outline-success' : 'btn-outline-secondary'">
                     <i class="bi bi-clipboard-minus"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-secondary" @click="toggleFullscreen()" title="Fullscreen">
+                <button class="btn btn-sm btn-outline-secondary" @click="toggleFullscreen()" title="全屏">
                     <i class="bi bi-arrows-fullscreen"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-warning" @click="doReconnect()" title="Reconnect">
+                <button class="btn btn-sm btn-outline-warning" @click="doReconnect()" title="重新连接">
                     <i class="bi bi-arrow-clockwise"></i>
                 </button>
             </div>
@@ -370,12 +370,12 @@
         <!-- Connection Overlay -->
         <div id="connection-overlay">
             <div class="spinner-border text-primary" role="status" id="loading-spinner">
-                <span class="visually-hidden">Loading...</span>
+                <span class="visually-hidden">加载中...</span>
             </div>
-            <div id="overlay-text">Connecting to console...</div>
+            <div id="overlay-text">正在连接控制台...</div>
             <div id="error-message" class="hidden"></div>
             <button class="btn btn-primary mt-3 hidden" id="retry-button" @click="doReconnect()">
-                <i class="bi bi-arrow-clockwise"></i> Retry Connection
+                <i class="bi bi-arrow-clockwise"></i> 重试连接
             </button>
         </div>
 
@@ -679,30 +679,30 @@
 
         function showError(message) {
             loadingSpinner.classList.add('hidden');
-            overlayText.textContent = 'Connection Failed';
+            overlayText.textContent = '连接失败';
             errorMessage.textContent = message;
             errorMessage.classList.remove('hidden');
             retryButton.classList.remove('hidden');
 
             statusIndicator.className = 'status-indicator disconnected';
-            connectionText.textContent = 'Disconnected';
+            connectionText.textContent = '已断开';
         }
 
         function showConnecting() {
             overlay.classList.remove('hidden');
             loadingSpinner.classList.remove('hidden');
-            overlayText.textContent = 'Connecting to console...';
+            overlayText.textContent = '正在连接控制台...';
             errorMessage.classList.add('hidden');
             retryButton.classList.add('hidden');
 
             statusIndicator.className = 'status-indicator connecting';
-            connectionText.textContent = 'Connecting...';
+            connectionText.textContent = '连接中...';
         }
 
         function showConnected() {
             overlay.classList.add('hidden');
             statusIndicator.className = 'status-indicator connected';
-            connectionText.textContent = 'Connected';
+            connectionText.textContent = '已连接';
             reconnectAttempts = 0;
         }
 
@@ -717,7 +717,7 @@
 
             if (!response.ok) {
                 const data = await response.json();
-                throw new Error(data.error || 'Failed to get VNC ticket');
+                throw new Error(data.error || '获取 VNC 票据失败');
             }
 
             return response.json();
@@ -725,7 +725,7 @@
 
         async function connect() {
             if (vmStatus !== 'running') {
-                showError('VM must be running to access console. Current status: ' + vmStatus);
+                showError('虚拟机必须处于运行状态才能访问控制台。当前状态：' + vmStatus);
                 return;
             }
 
@@ -737,7 +737,7 @@
                 const session = await getVncSession();
 
                 if (!session.success) {
-                    throw new Error(session.error || 'Failed to create VNC session');
+                    throw new Error(session.error || '创建 VNC 会话失败');
                 }
 
                 const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -770,20 +770,20 @@
                         console.log(`Reconnect attempt ${reconnectAttempts}/${maxReconnectAttempts}`);
                         setTimeout(connect, 2000);
                     } else if (reconnectAttempts >= maxReconnectAttempts) {
-                        showError('Connection lost. Maximum reconnection attempts reached.');
+                        showError('连接已断开，已达到最大重连次数。');
                     } else {
-                        showError('Connection closed.');
+                        showError('连接已关闭。');
                     }
                 });
 
                 rfb.addEventListener('credentialsrequired', () => {
                     console.log('Credentials required');
-                    showError('VNC authentication failed. Please try reconnecting.');
+                    showError('VNC 身份验证失败，请尝试重新连接。');
                 });
 
                 rfb.addEventListener('securityfailure', (e) => {
                     console.log('Security failure', e.detail);
-                    showError('VNC security handshake failed: ' + (e.detail.reason || 'Unknown error'));
+                    showError('VNC 安全握手失败：' + (e.detail.reason || '未知错误'));
                 });
 
                 rfb.addEventListener('clipboard', (e) => {
@@ -844,32 +844,32 @@
                 },
 
                 async pasteToVM() {
-                    if (!rfb) { alert('Not connected to VM'); return; }
+                    if (!rfb) { alert('未连接到虚拟机'); return; }
                     try {
                         const text = await navigator.clipboard.readText();
                         if (text) {
                             rfb.clipboardPasteFrom(text);
-                            showToast('Clipboard sent to VM');
+                            showToast('剪贴板内容已发送到虚拟机');
                         } else {
-                            const input = prompt('Enter text to paste to VM:');
-                            if (input) { rfb.clipboardPasteFrom(input); showToast('Text sent to VM'); }
+                            const input = prompt('输入要粘贴到虚拟机的文本：');
+                            if (input) { rfb.clipboardPasteFrom(input); showToast('文本已发送到虚拟机'); }
                         }
                     } catch {
-                        const input = prompt('Enter text to paste to VM:\n(Browser clipboard access denied)');
-                        if (input) { rfb.clipboardPasteFrom(input); showToast('Text sent to VM'); }
+                        const input = prompt('输入要粘贴到虚拟机的文本：\n（浏览器剪贴板访问被拒绝）');
+                        if (input) { rfb.clipboardPasteFrom(input); showToast('文本已发送到虚拟机'); }
                     }
                 },
 
                 async copyFromVM() {
                     if (!vmClipboard) {
-                        alert('No clipboard data received from VM.\n\nNote: The VM must copy text first, and the guest tools (QEMU Guest Agent or SPICE agent) must be installed for clipboard sharing to work.');
+                        alert('未收到来自虚拟机的剪贴板数据。\n\n提示：虚拟机必须先复制文本，且需要安装客户端工具（QEMU Guest Agent 或 SPICE agent）才能使用剪贴板共享功能。');
                         return;
                     }
                     try {
                         await navigator.clipboard.writeText(vmClipboard);
-                        showToast('VM clipboard copied to browser');
+                        showToast('虚拟机剪贴板内容已复制到浏览器');
                     } catch {
-                        prompt('VM clipboard content (Ctrl+C to copy):', vmClipboard);
+                        prompt('虚拟机剪贴板内容（按 Ctrl+C 复制）：', vmClipboard);
                     }
                 },
 

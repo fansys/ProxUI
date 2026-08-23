@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>{% block title %}Proxmox Manager{% endblock %}</title>
+    <title>{% block title %}Proxmox 管理器{% endblock %}</title>
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/favicon.svg') }}">
     <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/favicon.png') }}">
     <script>
@@ -88,20 +88,20 @@
       Alpine components (globalJobs, clusterSwitcher) — no getElementById.
     #}
     {% set _nav = [
-        ('index', 'bi-speedometer2', 'Dashboard'),
-        ('vms', 'bi-pc-display', 'VMs & Containers'),
-        ('create_vm', 'bi-plus-circle', 'Create'),
-        ('tasks', 'bi-list-task', 'Tasks'),
-        ('storages', 'bi-hdd', 'Storage'),
-        ('networks', 'bi-diagram-3', 'Networks'),
-        ('isos_templates', 'bi-disc', 'ISOs & Templates'),
-        ('cluster', 'bi-diagram-2', 'Cluster'),
+        ('index', 'bi-speedometer2', '仪表盘'),
+        ('vms', 'bi-pc-display', '虚拟机与容器'),
+        ('create_vm', 'bi-plus-circle', '创建'),
+        ('tasks', 'bi-list-task', '任务'),
+        ('storages', 'bi-hdd', '存储'),
+        ('networks', 'bi-diagram-3', '网络'),
+        ('isos_templates', 'bi-disc', 'ISO 与模板'),
+        ('cluster', 'bi-diagram-2', '集群'),
     ] %}
-    {% set _pt = namespace(title='Proxmox Manager') %}
+    {% set _pt = namespace(title='Proxmox 管理器') %}
     {% for endpoint, icon, label in _nav %}
         {% if request.endpoint == endpoint %}{% set _pt.title = label %}{% endif %}
     {% endfor %}
-    {% set _cluster_name = current_cluster.name if current_cluster else 'No cluster' %}
+    {% set _cluster_name = current_cluster.name if current_cluster else '无集群' %}
 
     <div class="app-shell" x-data="{ drawer: false }" @keydown.escape.window="drawer = false">
 
@@ -130,7 +130,7 @@
                     <span class="dot"></span>
                     <div class="meta">
                         <div class="nm">{{ _cluster_name }}</div>
-                        <div class="sub">Active cluster</div>
+                        <div class="sub">当前集群</div>
                     </div>
                 </div>
             </div>
@@ -140,7 +140,7 @@
         <div class="app-col">
             <header class="app-navbar">
                 <div class="topbar-left">
-                    <button class="icon-btn hamburger" type="button" @click="drawer = !drawer" aria-label="Menu">
+                    <button class="icon-btn hamburger" type="button" @click="drawer = !drawer" aria-label="菜单">
                         <i class="bi bi-list"></i>
                     </button>
                     <div class="page-heading">
@@ -155,21 +155,21 @@
                     <!-- Background Jobs -->
                     <div class="dropdown" x-data="globalJobs">
                         <button class="icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false"
-                                title="Background Jobs" :class="{ 'jobs-active': activeJobs.length }">
+                                title="后台任务" :class="{ 'jobs-active': activeJobs.length }">
                             <i class="bi bi-list-check"></i>
                             <span class="count-badge" x-show="activeJobs.length" x-text="activeJobs.length"></span>
                         </button>
                         <div class="dropdown-menu dropdown-menu-end shadow" style="min-width: 400px; max-height: 500px; overflow-y: auto;">
                             <div class="dropdown-header d-flex justify-content-between align-items-center">
-                                <span><i class="bi bi-list-task"></i> Background Jobs</span>
-                                <button class="btn btn-sm btn-link p-0" @click.prevent="refresh()" title="Refresh">
+                                <span><i class="bi bi-list-task"></i> 后台任务</span>
+                                <button class="btn btn-sm btn-link p-0" @click.prevent="refresh()" title="刷新">
                                     <i class="bi bi-arrow-clockwise"></i>
                                 </button>
                             </div>
                             <div class="dropdown-divider"></div>
                             <div class="px-2">
                                 <div x-show="!recentJobs.length" class="text-center text-muted py-3">
-                                    <i class="bi bi-check-circle"></i> No active jobs
+                                    <i class="bi bi-check-circle"></i> 没有正在进行的任务
                                 </div>
                                 <template x-for="job in recentJobs" :key="job.id">
                                     <div class="card mb-2" :class="'border-' + statusInfo(job.status).color">
@@ -184,7 +184,7 @@
                                                         <small class="text-truncate" style="max-width: 200px;"
                                                                :title="job.description" x-text="job.description"></small>
                                                     </div>
-                                                    <small class="text-muted d-block text-truncate" x-text="job.current_step || 'Waiting...'"></small>
+                                                    <small class="text-muted d-block text-truncate" x-text="job.current_step || '等待中…'"></small>
                                                     <div x-show="job.status === 'running'" class="progress mt-1" style="height: 4px;">
                                                         <div class="progress-bar progress-bar-striped progress-bar-animated" :style="'width: ' + job.progress + '%'"></div>
                                                     </div>
@@ -192,7 +192,7 @@
                                                         <i class="bi bi-exclamation-triangle"></i> <span x-text="errorSnippet(job)"></span>
                                                     </small>
                                                 </div>
-                                                <button class="btn btn-sm btn-link text-secondary p-0 ms-2" @click.prevent="showDetails(job.id)" title="Details">
+                                                <button class="btn btn-sm btn-link text-secondary p-0 ms-2" @click.prevent="showDetails(job.id)" title="详情">
                                                     <i class="bi bi-info-circle"></i>
                                                 </button>
                                             </div>
@@ -209,25 +209,25 @@
                             <div class="modal-dialog modal-lg">
                                 <div class="modal-content" x-show="selectedJob">
                                     <div class="modal-header">
-                                        <h5 class="modal-title"><i class="bi bi-info-circle"></i> Job Details</h5>
+                                        <h5 class="modal-title"><i class="bi bi-info-circle"></i> 任务详情</h5>
                                         <button type="button" class="btn-close" @click="closeDetails()"></button>
                                     </div>
                                     <div class="modal-body" x-show="selectedJob">
                                         <div class="mb-3" x-show="selectedJob">
-                                            <strong>Job ID:</strong> <span x-text="selectedJob?.id"></span><br>
-                                            <strong>Type:</strong> <span x-text="selectedJob?.type"></span><br>
-                                            <strong>Status:</strong>
+                                            <strong>任务 ID：</strong> <span x-text="selectedJob?.id"></span><br>
+                                            <strong>类型：</strong> <span x-text="selectedJob?.type"></span><br>
+                                            <strong>状态：</strong>
                                             <span class="badge" :class="'bg-' + statusInfo(selectedJob?.status).color" x-text="statusInfo(selectedJob?.status).label"></span><br>
-                                            <strong>Progress:</strong> <span x-text="selectedJob?.progress"></span>%<br>
-                                            <strong>Created:</strong> <span x-text="selectedJob?.created_at"></span><br>
-                                            <template x-if="selectedJob?.started_at"><span><strong>Started:</strong> <span x-text="selectedJob.started_at"></span><br></span></template>
-                                            <template x-if="selectedJob?.completed_at"><span><strong>Completed:</strong> <span x-text="selectedJob.completed_at"></span><br></span></template>
+                                            <strong>进度：</strong> <span x-text="selectedJob?.progress"></span>%<br>
+                                            <strong>创建时间：</strong> <span x-text="selectedJob?.created_at"></span><br>
+                                            <template x-if="selectedJob?.started_at"><span><strong>开始时间：</strong> <span x-text="selectedJob.started_at"></span><br></span></template>
+                                            <template x-if="selectedJob?.completed_at"><span><strong>完成时间：</strong> <span x-text="selectedJob.completed_at"></span><br></span></template>
                                         </div>
                                         <div class="mb-3">
-                                            <strong>Steps:</strong>
+                                            <strong>步骤：</strong>
                                             <div class="bg-dark text-light p-2 rounded mt-1" style="max-height: 300px; overflow-y: auto;">
                                                 <template x-if="!(selectedJob?.steps && selectedJob.steps.length)">
-                                                    <div class="text-muted">No steps recorded</div>
+                                                    <div class="text-muted">没有记录的步骤</div>
                                                 </template>
                                                 <template x-for="(step, i) in (selectedJob?.steps || [])" :key="i">
                                                     <div class="small font-monospace" x-text="step"></div>
@@ -235,16 +235,16 @@
                                             </div>
                                         </div>
                                         <div x-show="selectedJob?.error" class="alert alert-danger">
-                                            <strong>Error:</strong> <span x-text="selectedJob?.error"></span>
+                                            <strong>错误：</strong> <span x-text="selectedJob?.error"></span>
                                         </div>
                                         <div x-show="selectedJob?.result" class="alert alert-success">
-                                            <strong>Result:</strong> Template created with VMID <span x-text="selectedJob?.result?.vmid"></span>
+                                            <strong>结果：</strong> 模板已创建，VMID 为 <span x-text="selectedJob?.result?.vmid"></span>
                                         </div>
                                     </div>
                                     <div class="modal-footer">
                                         <button type="button" class="btn btn-danger" x-show="selectedJob && selectedJob.status !== 'running'"
-                                                @click="deleteJob(selectedJob.id)"><i class="bi bi-trash"></i> Delete</button>
-                                        <button type="button" class="btn btn-secondary" @click="closeDetails()">Close</button>
+                                                @click="deleteJob(selectedJob.id)"><i class="bi bi-trash"></i> 删除</button>
+                                        <button type="button" class="btn btn-secondary" @click="closeDetails()">关闭</button>
                                     </div>
                                 </div>
                             </div>
@@ -260,13 +260,13 @@
                         <button class="cluster-trigger" type="button" data-bs-toggle="dropdown" aria-expanded="false">
                             <i class="bi bi-diagram-2 cl-ico"></i>
                             <span class="cl-txt" style="text-align:left; line-height:1.15">
-                                <span class="cl-lbl d-block">Cluster</span>
+                                <span class="cl-lbl d-block">集群</span>
                                 <span class="cl-name d-block" x-text="currentName">{{ current_cluster.name }}</span>
                             </span>
                             <i class="bi bi-chevron-down"></i>
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end">
-                            <li><h6 class="dropdown-header"><i class="bi bi-diagram-2"></i> Switch Cluster</h6></li>
+                            <li><h6 class="dropdown-header"><i class="bi bi-diagram-2"></i> 切换集群</h6></li>
                             <li><hr class="dropdown-divider"></li>
                             {% for cluster in all_clusters %}
                             <li>
@@ -285,7 +285,7 @@
                             <li><hr class="dropdown-divider"></li>
                             <li>
                                 <a class="dropdown-item" href="{{ url_for('connect') }}">
-                                    <i class="bi bi-gear me-2"></i> Manage Clusters
+                                    <i class="bi bi-gear me-2"></i> 管理集群
                                 </a>
                             </li>
                         </ul>
@@ -298,8 +298,8 @@
                                  style="background: rgba(0,0,0,.5); z-index: 9999;">
                                 <div class="bg-white rounded p-4 text-center">
                                     <div class="spinner-border text-primary mb-2" role="status"></div>
-                                    <div x-text="switchingText">Switching…</div>
-                                    <button class="btn btn-sm btn-outline-secondary mt-3" @click="cancelSwitch()">Cancel</button>
+                                    <div x-text="switchingText">切换中…</div>
+                                    <button class="btn btn-sm btn-outline-secondary mt-3" @click="cancelSwitch()">取消</button>
                                 </div>
                             </div>
                         </template>
@@ -308,11 +308,11 @@
                             <div class="modal-dialog">
                                 <div class="modal-content">
                                     <div class="modal-header">
-                                        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Cluster Not Found</h5>
+                                        <h5 class="modal-title"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>未找到集群</h5>
                                         <button type="button" class="btn-close" @click="staleOpen = false"></button>
                                     </div>
                                     <div class="modal-body">
-                                        <p>The previously selected cluster no longer exists. Please choose a cluster to connect to:</p>
+                                        <p>先前选择的集群已不存在。请选择要连接的集群：</p>
                                         <div class="list-group">
                                             {% for cluster in all_clusters %}
                                             <button type="button" class="list-group-item list-group-item-action d-flex align-items-center"
@@ -324,7 +324,7 @@
                                     </div>
                                     <div class="modal-footer">
                                         <a href="{{ url_for('connect') }}" class="btn btn-outline-secondary btn-sm">
-                                            <i class="bi bi-gear me-1"></i>Manage Clusters
+                                            <i class="bi bi-gear me-1"></i>管理集群
                                         </a>
                                     </div>
                                 </div>
@@ -339,8 +339,8 @@
                     <button class="icon-btn" type="button"
                             x-data="{ dark: (document.documentElement.getAttribute('data-theme') || 'light') === 'dark' }"
                             @click="window.ProxUITheme.toggle(); dark = !dark"
-                            :title="dark ? 'Switch to light mode' : 'Switch to dark mode'"
-                            :aria-label="dark ? 'Switch to light mode' : 'Switch to dark mode'">
+                            :title="dark ? '切换到浅色模式' : '切换到深色模式'"
+                            :aria-label="dark ? '切换到浅色模式' : '切换到深色模式'">
                         <i class="bi" :class="dark ? 'bi-sun' : 'bi-moon-stars'"></i>
                     </button>
                 </div>
@@ -356,7 +356,7 @@
                         <div class="d-flex align-items-center justify-content-center gap-2">
                             <i class="bi bi-info-circle-fill"></i>
                             <span>{{ demo_message }}</span>
-                            <button type="button" class="btn-close btn-close-sm ms-2" aria-label="Close"
+                            <button type="button" class="btn-close btn-close-sm ms-2" aria-label="关闭"
                                     @click="dismissed = true; sessionStorage.setItem('demoBannerDismissed', 'true')"></button>
                         </div>
                     </div>

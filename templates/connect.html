@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Cluster Management - Proxmox Manager{% endblock %}
+{% block title %}集群管理 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div x-data="connectPage()">
@@ -8,8 +8,8 @@
     {% if existing_clusters %}
     <div class="card-x mb-4">
         <div class="cx-head d-flex justify-content-between align-items-center">
-            <span class="cx-title"><i class="bi bi-diagram-2" style="color:var(--accent)"></i> Configured Clusters</span>
-            <span class="text-faint" style="font-size:12px">{{ existing_clusters|length }} cluster(s)</span>
+            <span class="cx-title"><i class="bi bi-diagram-2" style="color:var(--accent)"></i> 已配置集群</span>
+            <span class="text-faint" style="font-size:12px">{{ existing_clusters|length }} 个集群</span>
         </div>
         <div class="cx-body">
             <div class="row g-3">
@@ -21,7 +21,7 @@
                                 <div>
                                     <span class="nm">{{ cluster.name }}</span>
                                     {% if cluster.id == current_cluster.id %}
-                                    <span class="tag ms-1">Active</span>
+                                    <span class="tag ms-1">当前使用</span>
                                     {% endif %}
                                 </div>
                                 <div class="dropdown">
@@ -30,23 +30,23 @@
                                         {% if cluster.id != current_cluster.id %}
                                         <li><a class="dropdown-item" href="#"
                                                @click.prevent="switchCluster('{{ cluster.id }}')">
-                                            <i class="bi bi-arrow-right-circle"></i> Switch to
+                                            <i class="bi bi-arrow-right-circle"></i> 切换到该集群
                                         </a></li>
                                         {% endif %}
                                         <li><a class="dropdown-item" href="#"
                                                @click.prevent="openEdit('{{ cluster.id }}')">
-                                            <i class="bi bi-pencil"></i> Edit
+                                            <i class="bi bi-pencil"></i> 编辑
                                         </a></li>
                                         <li><a class="dropdown-item text-danger" href="#"
                                                @click.prevent="deleteCluster('{{ cluster.id }}', '{{ cluster.name }}')">
-                                            <i class="bi bi-trash"></i> Delete
+                                            <i class="bi bi-trash"></i> 删除
                                         </a></li>
                                     </ul>
                                 </div>
                             </div>
                             <div class="text-faint mono" style="font-size:11px" class="mb-2">ID: {{ cluster.id }}</div>
                             <div class="d-flex justify-content-between align-items-center mt-2">
-                                <span class="text-faint" style="font-size:12px"><i class="bi bi-hdd-network"></i> {{ cluster.nodes|length }} node(s)</span>
+                                <span class="text-faint" style="font-size:12px"><i class="bi bi-hdd-network"></i> {{ cluster.nodes|length }} 个节点</span>
                                 <!-- Per-cluster status island -->
                                 <div x-data="{
                                         status: 'checking',
@@ -57,10 +57,10 @@
                                                 .catch(() => { this.status = 'error'; });
                                         }
                                     }">
-                                    <span x-show="status === 'checking'" class="pill" style="background:var(--panel-2);color:var(--text-muted)"><span class="d" style="background:var(--text-faint)"></span><i class="bi bi-arrow-clockwise spin"></i> Checking</span>
-                                    <span x-show="status === 'online'" class="pill ok"><span class="d"></span>Online</span>
-                                    <span x-show="status === 'offline'" class="pill err"><span class="d"></span>Offline</span>
-                                    <span x-show="status === 'error'" class="pill maint"><span class="d"></span>Error</span>
+                                    <span x-show="status === 'checking'" class="pill" style="background:var(--panel-2);color:var(--text-muted)"><span class="d" style="background:var(--text-faint)"></span><i class="bi bi-arrow-clockwise spin"></i> 检测中</span>
+                                    <span x-show="status === 'online'" class="pill ok"><span class="d"></span>在线</span>
+                                    <span x-show="status === 'offline'" class="pill err"><span class="d"></span>离线</span>
+                                    <span x-show="status === 'error'" class="pill maint"><span class="d"></span>错误</span>
                                 </div>
                             </div>
                             <div class="mt-2">
@@ -79,87 +79,87 @@
 
     <!-- Add New Cluster -->
     <div class="card-x">
-        <div class="cx-head"><i class="bi bi-plus-circle" style="color:var(--ok)"></i><span class="cx-title">{% if existing_clusters %}Add New Cluster{% else %}Connect to Proxmox{% endif %}</span></div>
+        <div class="cx-head"><i class="bi bi-plus-circle" style="color:var(--ok)"></i><span class="cx-title">{% if existing_clusters %}添加新集群{% else %}连接到 Proxmox{% endif %}</span></div>
         <div class="cx-body">
             {% if not existing_clusters %}
             <div class="callout info mb-4">
                 <i class="bi bi-info-circle"></i>
-                <div><div class="t">Welcome!</div><div class="b">No Proxmox configuration was found. Please enter your Proxmox cluster details to get started.</div></div>
+                <div><div class="t">欢迎！</div><div class="b">未找到 Proxmox 配置，请输入您的 Proxmox 集群信息以开始使用。</div></div>
             </div>
             {% endif %}
 
             <form method="POST" action="{{ url_for('connect') }}" id="connectForm">
                 <!-- Cluster Information -->
                 <div class="mb-4">
-                    <div class="sub-h" style="margin-top:0"><i class="bi bi-diagram-2"></i> Cluster Information</div>
+                    <div class="sub-h" style="margin-top:0"><i class="bi bi-diagram-2"></i> 集群信息</div>
 
                     <div class="field">
-                        <label for="cluster_name">Cluster Name</label>
+                        <label for="cluster_name">集群名称</label>
                         <input type="text" class="inp" id="cluster_name" name="cluster_name"
                                value="My Proxmox Cluster" required
                                @input="document.getElementById('cluster_id').value = generateId($event.target.value)">
-                        <div class="hint">A friendly name for your Proxmox cluster</div>
+                        <div class="hint">为您的 Proxmox 集群设置一个便于识别的名称</div>
                     </div>
 
                     <div class="field">
-                        <label for="cluster_id">Cluster ID</label>
+                        <label for="cluster_id">集群 ID</label>
                         <input type="text" class="inp" id="cluster_id" name="cluster_id"
                                value="main" required pattern="[a-zA-Z0-9_-]+">
-                        <div class="hint">Unique identifier (letters, numbers, underscores, and dashes only)</div>
+                        <div class="hint">唯一标识符（仅限字母、数字、下划线和短横线）</div>
                     </div>
 
                     <div class="field">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" id="incremental_vmid" name="incremental_vmid">
                             <label class="form-check-label" for="incremental_vmid">
-                                Incremental VMID (prevent reuse)
+                                递增 VMID（防止重复使用）
                             </label>
                         </div>
-                        <div class="hint">When enabled, updates the cluster's next-id lower bound after each VM/container creation to prevent VMID reuse. This avoids mixing backups and monitoring data from deleted VMs.</div>
+                        <div class="hint">启用后，每次创建虚拟机/容器后都会更新集群下一个 ID 的下限，以防止 VMID 被重复使用。这样可以避免混淆已删除虚拟机的备份和监控数据。</div>
                     </div>
                 </div>
 
                 <!-- Node Connection -->
                 <div class="mb-4">
-                    <div class="sub-h"><i class="bi bi-hdd-network"></i> Node Connection</div>
+                    <div class="sub-h"><i class="bi bi-hdd-network"></i> 节点连接</div>
 
                     <div class="field">
-                        <label for="node_host">Proxmox Host</label>
+                        <label for="node_host">Proxmox 主机</label>
                         <input type="text" class="inp" id="node_host" name="node_host"
-                               placeholder="192.168.1.100 or pve.example.com" required>
-                        <div class="hint">IP address or hostname of your Proxmox node</div>
+                               placeholder="192.168.1.100 或 pve.example.com" required>
+                        <div class="hint">您的 Proxmox 节点的 IP 地址或主机名</div>
                     </div>
 
                     <div class="field">
-                        <label for="node_user">Username</label>
+                        <label for="node_user">用户名</label>
                         <input type="text" class="inp" id="node_user" name="node_user"
                                value="root@pam" required>
-                        <div class="hint">Usually root@pam (for API token, use user@realm format without token suffix)</div>
+                        <div class="hint">通常为 root@pam（使用 API 令牌时，请使用 user@realm 格式，不含令牌后缀）</div>
                     </div>
 
                     <!-- Authentication Type -->
                     <div class="field">
-                        <label>Authentication Method</label>
+                        <label>认证方式</label>
                         <div class="btn-group w-100" role="group">
                             <input type="radio" class="btn-check" name="auth_type" id="auth_password"
                                    value="password" x-model="authType">
                             <label class="btn btn-outline-primary" for="auth_password">
-                                <i class="bi bi-key"></i> Password
+                                <i class="bi bi-key"></i> 密码
                             </label>
                             <input type="radio" class="btn-check" name="auth_type" id="auth_token"
                                    value="token" x-model="authType">
                             <label class="btn btn-outline-primary" for="auth_token">
-                                <i class="bi bi-shield-lock"></i> API Token
+                                <i class="bi bi-shield-lock"></i> API 令牌
                             </label>
                         </div>
                     </div>
 
                     <!-- Password Fields -->
                     <div class="field" x-show="authType === 'password'">
-                        <label for="node_password">Password</label>
+                        <label for="node_password">密码</label>
                         <input type="password" class="inp" id="node_password" name="node_password"
                                :required="authType === 'password'">
-                        <div class="hint">Root password for Proxmox</div>
+                        <div class="hint">Proxmox 的 root 密码</div>
                     </div>
 
                     <!-- API Token Fields -->
@@ -167,25 +167,25 @@
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="field">
-                                    <label for="token_name">Token Name</label>
+                                    <label for="token_name">令牌名称</label>
                                     <input type="text" class="inp" id="token_name" name="token_name"
                                            placeholder="mytoken" :required="authType === 'token'">
-                                    <div class="hint">Token ID (without user prefix)</div>
+                                    <div class="hint">令牌 ID（不含用户前缀）</div>
                                 </div>
                             </div>
                             <div class="col-md-6">
                                 <div class="field">
-                                    <label for="token_value">Token Secret</label>
+                                    <label for="token_value">令牌密钥</label>
                                     <input type="password" class="inp" id="token_value" name="token_value"
                                            placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
                                            :required="authType === 'token'">
-                                    <div class="hint">Token secret value (UUID format)</div>
+                                    <div class="hint">令牌密钥值（UUID 格式）</div>
                                 </div>
                             </div>
                         </div>
                         <div class="callout info mb-3">
                             <i class="bi bi-info-circle"></i>
-                            <div><div class="t">API Token Format</div><div class="b">Create tokens in Proxmox under Datacenter → Permissions → API Tokens. The token is in format <code>user@realm!tokenid</code> - enter just the token ID here.</div></div>
+                            <div><div class="t">API 令牌格式</div><div class="b">在 Proxmox 中依次进入数据中心 → 权限 → API 令牌 来创建令牌。令牌格式为 <code>user@realm!tokenid</code>，此处只需填写令牌 ID 部分。</div></div>
                         </div>
                     </div>
 
@@ -193,32 +193,32 @@
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" id="verify_ssl" name="verify_ssl">
                             <label class="form-check-label" for="verify_ssl">
-                                Verify SSL Certificate
+                                验证 SSL 证书
                             </label>
                         </div>
-                        <div class="hint">Uncheck if using self-signed certificates (common for home labs)</div>
+                        <div class="hint">如果使用自签名证书（家庭实验环境常见），请取消勾选</div>
                     </div>
 
                     <div class="callout mb-0">
                         <i class="bi bi-info-circle"></i>
-                        <div><div class="t">Note</div><div class="b">Some features (writing custom cloud-init snippets to
-                        node storage) need filesystem access to a node. When ProxUI runs remotely it
-                        reaches nodes over <strong>SSH</strong> (port 22) or the node <strong>Shell/termproxy</strong>
-                        (over the API port). You'll be guided to install ProxUI's SSH key — a one-time
-                        step using root's password — from the Cloud-Init tab when needed. Basic
-                        cloud-init (user, password, SSH keys, IP/DNS) works over the API alone.</div></div>
+                        <div><div class="t">说明</div><div class="b">部分功能（例如将自定义 cloud-init 片段写入
+                        节点存储）需要访问节点文件系统。当 ProxUI 远程运行时，
+                        会通过 <strong>SSH</strong>（22 端口）或节点的 <strong>Shell/termproxy</strong>
+                        （通过 API 端口）连接节点。需要时会在 Cloud-Init 选项卡中引导您安装 ProxUI 的
+                        SSH 密钥——这是一个仅需使用 root 密码执行一次的步骤。基础的
+                        cloud-init 功能（用户、密码、SSH 密钥、IP/DNS）仅通过 API 即可完成。</div></div>
                     </div>
                 </div>
 
                 <!-- Actions -->
                 <div class="d-grid gap-2">
                     <button type="submit" class="btn-x primary" style="justify-content:center;padding:10px 14px">
-                        <i class="bi bi-plug"></i> Connect to Proxmox
+                        <i class="bi bi-plug"></i> 连接到 Proxmox
                     </button>
                     <button type="button" class="btn-x" style="justify-content:center"
                             @click="testConnection()" :disabled="testing">
                         <i class="bi bi-wifi" :class="testing && 'spin'"></i>
-                        <span x-text="testing ? 'Testing...' : 'Test Connection'"></span>
+                        <span x-text="testing ? '正在测试...' : '测试连接'"></span>
                     </button>
                 </div>
             </form>
@@ -228,15 +228,15 @@
                 <div class="callout ok" x-show="testSuccess === true">
                     <i class="bi bi-check-circle"></i>
                     <div>
-                        <div class="t">Connection successful!</div>
-                        <div class="b">Connected to <span x-text="testNode"></span> running Proxmox VE <span x-text="testVersion"></span>
-                        <template x-if="testWarning"><div class="mt-1"><i class="bi bi-exclamation-triangle"></i> <strong>Warning:</strong> <span x-text="testWarning"></span></div></template>
+                        <div class="t">连接成功！</div>
+                        <div class="b">已连接到 <span x-text="testNode"></span>，运行 Proxmox VE <span x-text="testVersion"></span>
+                        <template x-if="testWarning"><div class="mt-1"><i class="bi bi-exclamation-triangle"></i> <strong>警告：</strong> <span x-text="testWarning"></span></div></template>
                         </div>
                     </div>
                 </div>
                 <div class="callout danger" x-show="testSuccess === false">
                     <i class="bi bi-exclamation-triangle"></i>
-                    <div><div class="t">Connection failed</div><div class="b" x-text="testError"></div></div>
+                    <div><div class="t">连接失败</div><div class="b" x-text="testError"></div></div>
                 </div>
             </div>
         </div>
@@ -244,31 +244,31 @@
 
     <!-- Help Card -->
     <div class="card-x mt-4">
-        <div class="cx-head"><i class="bi bi-question-circle" style="color:var(--accent)"></i><span class="cx-title">Need Help?</span></div>
+        <div class="cx-head"><i class="bi bi-question-circle" style="color:var(--accent)"></i><span class="cx-title">需要帮助？</span></div>
         <div class="cx-body">
-            <div class="sub-h" style="margin-top:0">Common Issues</div>
+            <div class="sub-h" style="margin-top:0">常见问题</div>
             <ul class="mb-3">
-                <li><strong>Connection refused:</strong> Check if Proxmox web interface is accessible</li>
-                <li><strong>SSL errors:</strong> Uncheck "Verify SSL Certificate" for self-signed certs</li>
-                <li><strong>Authentication failed:</strong> Verify username/password or token credentials</li>
-                <li><strong>Network timeout:</strong> Ensure firewall allows port 8006</li>
-                <li><strong>No data with API token:</strong> Ensure "Privilege Separation" is unchecked when creating the token, or assign PVEAuditor role to the token</li>
+                <li><strong>连接被拒绝：</strong>检查 Proxmox 网页界面是否可访问</li>
+                <li><strong>SSL 错误：</strong>如使用自签名证书，请取消勾选“验证 SSL 证书”</li>
+                <li><strong>认证失败：</strong>核实用户名/密码或令牌凭据是否正确</li>
+                <li><strong>网络超时：</strong>确保防火墙已放行 8006 端口</li>
+                <li><strong>使用 API 令牌时无数据：</strong>创建令牌时请确保未勾选“Privilege Separation（权限分离）”，或为该令牌分配 PVEAuditor 角色</li>
             </ul>
 
-            <div class="sub-h">Default Settings</div>
+            <div class="sub-h">默认设置</div>
             <ul class="mb-3">
-                <li><strong>Web Interface:</strong> https://your-ip:8006</li>
-                <li><strong>Username:</strong> root@pam</li>
-                <li><strong>Port:</strong> 8006 (HTTPS)</li>
+                <li><strong>网页界面：</strong>https://your-ip:8006</li>
+                <li><strong>用户名：</strong>root@pam</li>
+                <li><strong>端口：</strong>8006（HTTPS）</li>
             </ul>
 
-            <div class="sub-h">API Token Setup</div>
+            <div class="sub-h">API 令牌设置</div>
             <ul class="mb-0">
-                <li>Go to Datacenter → Permissions → API Tokens</li>
-                <li>Click "Add" and select a user (e.g., root@pam)</li>
-                <li>Enter a token ID (e.g., "proxui")</li>
-                <li><strong>Uncheck "Privilege Separation"</strong> for full user permissions</li>
-                <li>Copy the token secret (shown only once!)</li>
+                <li>进入数据中心 → 权限 → API 令牌</li>
+                <li>点击“Add（添加）”并选择用户（例如 root@pam）</li>
+                <li>输入令牌 ID（例如 "proxui"）</li>
+                <li><strong>取消勾选“Privilege Separation（权限分离）”</strong>以获得完整的用户权限</li>
+                <li>复制令牌密钥（仅显示一次！）</li>
             </ul>
         </div>
     </div>
@@ -280,64 +280,64 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="editClusterModalLabel">
-                        <i class="bi bi-pencil" style="color:var(--accent)"></i> Edit Cluster
+                        <i class="bi bi-pencil" style="color:var(--accent)"></i> 编辑集群
                     </h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
                 </div>
                 <div class="modal-body">
                     <!-- Cluster Information -->
                     <div class="mb-4">
-                        <div class="sub-h" style="margin-top:0"><i class="bi bi-diagram-2"></i> Cluster Information</div>
+                        <div class="sub-h" style="margin-top:0"><i class="bi bi-diagram-2"></i> 集群信息</div>
                         <div class="field">
-                            <label>Cluster Name</label>
+                            <label>集群名称</label>
                             <input type="text" class="inp" x-model="editName" required>
                         </div>
                         <div class="field">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" x-model="editIncrementalVmid">
                                 <label class="form-check-label">
-                                    Incremental VMID (prevent reuse)
+                                    递增 VMID（防止重复使用）
                                 </label>
                             </div>
-                            <div class="hint">When enabled, updates the cluster's next-id lower bound after each VM/container creation to prevent VMID reuse.</div>
+                            <div class="hint">启用后，每次创建虚拟机/容器后都会更新集群下一个 ID 的下限，以防止 VMID 被重复使用。</div>
                         </div>
                     </div>
 
                     <!-- Node Connection -->
                     <div class="mb-4">
-                        <div class="sub-h"><i class="bi bi-hdd-network"></i> Node Connection</div>
+                        <div class="sub-h"><i class="bi bi-hdd-network"></i> 节点连接</div>
                         <div class="field">
-                            <label>Proxmox Host</label>
+                            <label>Proxmox 主机</label>
                             <input type="text" class="inp" x-model="editHost" required>
                         </div>
                         <div class="field">
-                            <label>Username</label>
+                            <label>用户名</label>
                             <input type="text" class="inp" x-model="editUser" required>
                         </div>
 
                         <!-- Auth Type -->
                         <div class="field">
-                            <label>Authentication Method</label>
+                            <label>认证方式</label>
                             <div class="btn-group w-100" role="group">
                                 <input type="radio" class="btn-check" name="edit_auth_type"
                                        id="edit_auth_password" value="password" x-model="editAuthType">
                                 <label class="btn btn-outline-primary" for="edit_auth_password">
-                                    <i class="bi bi-key"></i> Password
+                                    <i class="bi bi-key"></i> 密码
                                 </label>
                                 <input type="radio" class="btn-check" name="edit_auth_type"
                                        id="edit_auth_token" value="token" x-model="editAuthType">
                                 <label class="btn btn-outline-primary" for="edit_auth_token">
-                                    <i class="bi bi-shield-lock"></i> API Token
+                                    <i class="bi bi-shield-lock"></i> API 令牌
                                 </label>
                             </div>
                         </div>
 
                         <!-- Password Fields -->
                         <div class="field" x-show="editAuthType === 'password'">
-                            <label>Password</label>
+                            <label>密码</label>
                             <input type="password" class="inp" x-model="editPassword"
-                                   placeholder="Leave empty to keep existing">
-                            <div class="hint">Leave empty to keep existing password</div>
+                                   placeholder="留空以保留原密码">
+                            <div class="hint">留空以保留原密码</div>
                         </div>
 
                         <!-- API Token Fields -->
@@ -345,18 +345,18 @@
                             <div class="row">
                                 <div class="col-md-6">
                                     <div class="field">
-                                        <label>Token Name</label>
+                                        <label>令牌名称</label>
                                         <input type="text" class="inp" x-model="editTokenName"
                                                placeholder="mytoken">
-                                        <div class="hint">Token ID (without user prefix)</div>
+                                        <div class="hint">令牌 ID（不含用户前缀）</div>
                                     </div>
                                 </div>
                                 <div class="col-md-6">
                                     <div class="field">
-                                        <label>Token Secret</label>
+                                        <label>令牌密钥</label>
                                         <input type="password" class="inp" x-model="editTokenValue"
-                                               placeholder="Leave empty to keep existing">
-                                        <div class="hint">Leave empty to keep existing token</div>
+                                               placeholder="留空以保留原令牌">
+                                        <div class="hint">留空以保留原令牌</div>
                                     </div>
                                 </div>
                             </div>
@@ -365,17 +365,17 @@
                         <div class="field mb-0">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" x-model="editVerifySsl">
-                                <label class="form-check-label">Verify SSL Certificate</label>
+                                <label class="form-check-label">验证 SSL 证书</label>
                             </div>
                         </div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x primary" @click="saveEdit()" :disabled="saving">
                         <i class="bi bi-check-lg" x-show="!saving"></i>
                         <span class="spinner-border spinner-border-sm" x-show="saving"></span>
-                        Save Changes
+                        保存更改
                     </button>
                 </div>
             </div>

@@ -1,18 +1,18 @@
 {% extends "base.html" %}
 
-{% block title %}Networks - Proxmox Manager{% endblock %}
+{% block title %}网络 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div class="mb-3">
-    <div class="sec-title">Networks</div>
-    <div class="sec-sub">Bridges and interfaces across the cluster</div>
+    <div class="sec-title">网络</div>
+    <div class="sec-sub">集群中的网桥与网络接口</div>
 </div>
 
 <div class="card-x">
-    <div class="cx-head"><i class="bi bi-diagram-3" style="color:var(--accent)"></i><span class="cx-title">Network Interfaces</span></div>
+    <div class="cx-head"><i class="bi bi-diagram-3" style="color:var(--accent)"></i><span class="cx-title">网络接口</span></div>
     <div class="cx-body flush tbl-scroll">
         <table class="tbl">
-            <thead><tr><th>Interface</th><th>Node</th><th>Type</th><th>Active</th><th>IP Address</th><th>Bridge Ports</th><th>Comment</th></tr></thead>
+            <thead><tr><th>接口</th><th>节点</th><th>类型</th><th>是否激活</th><th>IP 地址</th><th>网桥端口</th><th>备注</th></tr></thead>
             <tbody>
                 {% for network in networks %}
                 <tr>
@@ -21,9 +21,9 @@
                     <td><span class="type-chip">{{ network.type }}</span></td>
                     <td>
                         {% if network.active %}
-                        <span class="pill ok"><span class="d"></span>Active</span>
+                        <span class="pill ok"><span class="d"></span>已激活</span>
                         {% else %}
-                        <span class="pill stop"><span class="d"></span>Down</span>
+                        <span class="pill stop"><span class="d"></span>已停用</span>
                         {% endif %}
                     </td>
                     <td class="mono text-muted-2" style="font-size:12px">{{ network.address|default('—') }}</td>
@@ -34,7 +34,7 @@
             </tbody>
         </table>
         {% if not networks %}
-        <div class="empty-hint"><i class="bi bi-inbox" style="font-size:26px"></i><div class="mt-2">No network interfaces found.</div></div>
+        <div class="empty-hint"><i class="bi bi-inbox" style="font-size:26px"></i><div class="mt-2">未找到网络接口。</div></div>
         {% endif %}
     </div>
 </div>

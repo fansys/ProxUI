@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 
-{% block title %}{{ config.name or ('Container' if vm_type == 'lxc' else 'VM') }} ({{ vmid }}) - Proxmox Manager{% endblock %}
+{% block title %}{{ config.name or ('容器' if vm_type == 'lxc' else '虚拟机') }} ({{ vmid }}) - Proxmox 管理器{% endblock %}
 
 {% block content %}
-<div class="mb-3"><a href="{{ url_for('vms') }}" class="back-link"><i class="bi bi-arrow-left"></i> VMs &amp; Containers</a></div>
+<div class="mb-3"><a href="{{ url_for('vms') }}" class="back-link"><i class="bi bi-arrow-left"></i> 虚拟机与容器</a></div>
 
 <!-- vmStatus wraps the header actions + status bar so both react to the live
      status polled every 5s (data-* attrs seed the initial values). -->
@@ -22,8 +22,8 @@
             <i class="bi bi-{{ 'pc-display' if vm_type == 'qemu' else 'box' }}"></i>
         </span>
         <div>
-            <div class="sec-title" style="font-size:20px">{{ config.name or config.hostname or (('Container ' if vm_type == 'lxc' else 'VM ') + vmid) }}</div>
-            <div class="sec-sub">{{ vm_type|upper }} <span class="mono">{{ vmid }}</span> on {{ node }}</div>
+            <div class="sec-title" style="font-size:20px">{{ config.name or config.hostname or (('容器 ' if vm_type == 'lxc' else '虚拟机 ') + vmid) }}</div>
+            <div class="sec-sub">{{ vm_type|upper }} <span class="mono">{{ vmid }}</span> 位于 {{ node }}</div>
         </div>
     </div>
 
@@ -34,25 +34,25 @@
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='start') }}"
               class="d-inline {{ '' if (status.status == 'stopped' and not status.lock) else 'd-none' }}"
               :class="{ 'd-none': !isStopped || busy }">
-            <button type="submit" class="btn-x primary"><i class="bi bi-play-fill"></i> Start</button>
+            <button type="submit" class="btn-x primary"><i class="bi bi-play-fill"></i> 启动</button>
         </form>
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='shutdown') }}"
               class="d-inline {{ 'd-none' if (status.status == 'stopped' or status.lock) else '' }}"
               :class="{ 'd-none': isStopped || busy }">
-            <button type="submit" class="btn-x"><i class="bi bi-power"></i> Shutdown</button>
+            <button type="submit" class="btn-x"><i class="bi bi-power"></i> 关机</button>
         </form>
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='stop') }}"
               class="d-inline {{ 'd-none' if (status.status == 'stopped' or status.lock) else '' }}"
               :class="{ 'd-none': isStopped || busy }">
-            <button type="submit" class="btn-x" onclick="return confirm('Force stop {{ 'container' if vm_type == 'lxc' else 'VM' }}?')">
-                <i class="bi bi-stop-fill"></i> Stop
+            <button type="submit" class="btn-x" onclick="return confirm('强制停止{{ '容器' if vm_type == 'lxc' else '虚拟机' }}？')">
+                <i class="bi bi-stop-fill"></i> 停止
             </button>
         </form>
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='reset') }}"
               class="d-inline {{ 'd-none' if (status.status == 'stopped' or status.lock) else '' }}"
               :class="{ 'd-none': isStopped || busy }">
-            <button type="submit" class="btn-x" onclick="return confirm('Reset {{ 'container' if vm_type == 'lxc' else 'VM' }}?')">
-                <i class="bi bi-arrow-clockwise"></i> Reset
+            <button type="submit" class="btn-x" onclick="return confirm('重置{{ '容器' if vm_type == 'lxc' else '虚拟机' }}？')">
+                <i class="bi bi-arrow-clockwise"></i> 重置
             </button>
         </form>
 
@@ -62,24 +62,24 @@
            :class="{ 'disabled': !isRunning || busy }"
            :aria-disabled="!isRunning || busy"
            :tabindex="(isRunning && !busy) ? null : '-1'"
-           :title="isRunning ? '' : '{{ 'VM' if vm_type == 'qemu' else 'Container' }} must be running'"
+           :title="isRunning ? '' : '{{ '虚拟机' if vm_type == 'qemu' else '容器' }}必须处于运行中'"
            style="text-decoration:none">
-            <i class="bi bi-terminal"></i> Console
+            <i class="bi bi-terminal"></i> 控制台
         </a>
 
         <!-- Migration -->
         <button type="button" class="btn-x {{ 'disabled' if migration_info else '' }}"
                 data-bs-toggle="modal" data-bs-target="#migrateModal"
-                {% if migration_info %}disabled title="Migration in progress"{% endif %}>
-            <i class="bi bi-arrows-move"></i> Migrate
+                {% if migration_info %}disabled title="迁移正在进行中"{% endif %}>
+            <i class="bi bi-arrows-move"></i> 迁移
         </button>
 
         <!-- Edit & Delete -->
         <a href="{{ url_for('vm_edit', node=node, vmid=vmid) }}" class="btn-x" style="text-decoration:none">
-            <i class="bi bi-pencil"></i> Edit
+            <i class="bi bi-pencil"></i> 编辑
         </a>
         <button type="button" class="btn-x danger" data-bs-toggle="modal" data-bs-target="#deleteModal">
-            <i class="bi bi-trash"></i> Delete
+            <i class="bi bi-trash"></i> 删除
         </button>
     </div>
 </div>
@@ -88,13 +88,13 @@
 <div class="callout info mb-3">
     <i class="bi bi-arrow-left-right"></i>
     <div>
-        <div class="t">Migration in Progress!</div>
+        <div class="t">迁移正在进行中！</div>
         <div class="b">
-            This {{ 'VM' if vm_type == 'qemu' else 'container' }} is currently being migrated{% if migration_info.target %} to {{ migration_info.target }}{% endif %}.
-            Started at {{ migration_info.start_time }}.
+            该{{ '虚拟机' if vm_type == 'qemu' else '容器' }}正在迁移{% if migration_info.target %}至 {{ migration_info.target }}{% endif %}。
+            开始时间：{{ migration_info.start_time }}。
             <div class="mt-2 text-faint" style="font-size:11.5px">
-                Status: <span class="tag">{{ migration_info.status }}</span>
-                {% if migration_info.task_id %} · Task ID: {{ migration_info.task_id }}{% endif %}
+                状态：<span class="tag">{{ migration_info.status }}</span>
+                {% if migration_info.task_id %} · 任务 ID：{{ migration_info.task_id }}{% endif %}
             </div>
         </div>
     </div>
@@ -104,7 +104,7 @@
 <!-- Hero status metrics (values come from the vmStatus wrapper above) -->
 <div class="metric-hero mb-3">
     <div class="hero-stat">
-        <div class="k">Status</div>
+        <div class="k">状态</div>
         <div class="v">
             <span class="badge d-inline-flex align-items-center gap-1" :class="statusClass" style="font-size:12.5px">
                 <span class="spinner-border spinner-border-sm" style="width:.7rem;height:.7rem;" :class="busy ? '' : 'd-none'"></span>
@@ -113,7 +113,7 @@
         </div>
     </div>
     <div class="hero-stat">
-        <div class="k">Uptime</div>
+        <div class="k">运行时间</div>
         <div class="v mono" style="font-size:15px" x-text="uptimeText"></div>
     </div>
     <div class="hero-stat">
@@ -122,7 +122,7 @@
         <div class="ubar mt-2"><i :class="cpuPct > 80 ? 'crit' : cpuPct > 60 ? 'hot' : 'okc'" :style="'width:' + cpuPct + '%'"></i></div>
     </div>
     <div class="hero-stat">
-        <div class="k">Memory</div>
+        <div class="k">内存</div>
         <div class="v" style="font-size:15px" x-text="memText"></div>
         <div class="ubar mt-2"><i :class="memPct > 80 ? 'crit' : memPct > 60 ? 'hot' : 'okc'" :style="'width:' + memPct + '%'"></i></div>
     </div>
@@ -130,7 +130,7 @@
         {% for disk in guest_disk_info %}
             {% if disk.mountpoint == '/' %}
     <div class="hero-stat">
-        <div class="k">Disk</div>
+        <div class="k">磁盘</div>
         <div class="v" style="font-size:15px">{{ "%.0f"|format(disk.used_gb) }} / {{ "%.0f"|format(disk.total_gb) }}GB</div>
         <div class="ubar mt-2"><i class="{{ 'crit' if disk.used_percent > 80 else 'hot' if disk.used_percent > 60 else 'okc' }}" style="width:{{ disk.used_percent }}%"></i></div>
     </div>
@@ -143,35 +143,35 @@
 <!-- Performance Metrics Charts -->
 <div class="card-x mb-3" x-data="vmMetrics('{{ node }}', '{{ vmid }}')">
     <div class="cx-head flex-wrap gap-2">
-        <i class="bi bi-graph-up" style="color:var(--accent)"></i><span class="cx-title">Performance Metrics</span>
+        <i class="bi bi-graph-up" style="color:var(--accent)"></i><span class="cx-title">性能指标</span>
         <select class="inp" x-model="timeframe" style="width:auto" class="ms-auto">
-            <option value="hour">Last Hour</option>
-            <option value="day">Last Day</option>
-            <option value="week">Last Week</option>
-            <option value="month">Last Month</option>
-            <option value="year">Last Year</option>
+            <option value="hour">最近一小时</option>
+            <option value="day">最近一天</option>
+            <option value="week">最近一周</option>
+            <option value="month">最近一个月</option>
+            <option value="year">最近一年</option>
         </select>
-        <small class="text-faint" x-text="lastUpdate">Loading...</small>
-        <button class="icon-btn" style="width:32px;height:32px;font-size:15px" @click="refresh()" :disabled="loading" title="Refresh Metrics">
+        <small class="text-faint" x-text="lastUpdate">加载中...</small>
+        <button class="icon-btn" style="width:32px;height:32px;font-size:15px" @click="refresh()" :disabled="loading" title="刷新指标">
             <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
         </button>
     </div>
     <div class="cx-body">
         <div class="row g-4">
             <div class="col-12 col-lg-6">
-                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-cpu"></i> CPU Usage (%)</div>
+                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-cpu"></i> CPU 使用率 (%)</div>
                 <div class="chart-box tall"><canvas x-ref="cpu"></canvas></div>
             </div>
             <div class="col-12 col-lg-6">
-                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-memory"></i> Memory Usage (%)</div>
+                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-memory"></i> 内存使用率 (%)</div>
                 <div class="chart-box tall"><canvas x-ref="memory"></canvas></div>
             </div>
             <div class="col-12 col-lg-6">
-                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-diagram-3"></i> Network I/O (MB)</div>
+                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-diagram-3"></i> 网络 I/O (MB)</div>
                 <div class="chart-box tall"><canvas x-ref="network"></canvas></div>
             </div>
             <div class="col-12 col-lg-6">
-                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-hdd"></i> Disk I/O (MB)</div>
+                <div class="text-faint" style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px"><i class="bi bi-hdd"></i> 磁盘 I/O (MB)</div>
                 <div class="chart-box tall"><canvas x-ref="disk"></canvas></div>
             </div>
         </div>
@@ -184,7 +184,7 @@
             {% if guest_disk_info %}
             <!-- Guest Disk Usage Card -->
             <div class="card-x">
-                <div class="cx-head"><i class="bi bi-hdd" style="color:var(--accent)"></i><span class="cx-title">{{ 'Disk Usage' if vm_type == 'lxc' else 'Guest Disk Usage' }}</span></div>
+                <div class="cx-head"><i class="bi bi-hdd" style="color:var(--accent)"></i><span class="cx-title">{{ '磁盘使用情况' if vm_type == 'lxc' else '客户机磁盘使用情况' }}</span></div>
                 <div class="cx-body" style="max-height:300px;overflow-y:auto">
                     {% for disk in guest_disk_info %}
                     <div class="{{ 'mb-3' if not loop.last else '' }}">
@@ -194,8 +194,8 @@
                         </div>
                         <div class="ubar my-2"><i class="{{ 'crit' if disk.used_percent > 80 else 'hot' if disk.used_percent > 60 else 'okc' }}" style="width:{{ disk.used_percent }}%"></i></div>
                         <div class="text-faint mono" style="font-size:11px">
-                            {{ "%.1f"|format(disk.used_gb) }} / {{ "%.1f"|format(disk.total_gb) }} GB used
-                            ({{ "%.1f"|format(disk.free_gb) }} GB free)
+                            已用 {{ "%.1f"|format(disk.used_gb) }} / {{ "%.1f"|format(disk.total_gb) }} GB
+                            （可用 {{ "%.1f"|format(disk.free_gb) }} GB）
                         </div>
                         {% if not loop.last %}<div class="divider my-3"></div>{% endif %}
                     </div>
@@ -203,7 +203,7 @@
                     {% if not guest_disk_info %}
                     <div class="empty-hint">
                         <i class="bi bi-exclamation-triangle"></i>
-                        <p class="mb-0">Guest agent not available or no disk info</p>
+                        <p class="mb-0">客户机代理不可用或无磁盘信息</p>
                     </div>
                     {% endif %}
                 </div>
@@ -213,20 +213,20 @@
             <!-- Recent Tasks -->
             <div class="card-x" style="flex:1" x-data="vmTasks('{{ node }}', '{{ vmid }}')">
                 <div class="cx-head">
-                    <i class="bi bi-clock-history" style="color:var(--accent)"></i><span class="cx-title">Recent Tasks</span>
-                    <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="refresh()" :disabled="loading" title="Refresh Tasks">
+                    <i class="bi bi-clock-history" style="color:var(--accent)"></i><span class="cx-title">最近任务</span>
+                    <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="refresh()" :disabled="loading" title="刷新任务">
                         <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
                     </button>
                 </div>
                 <div class="cx-body tight" style="max-height:350px;overflow-y:auto;">
                     <template x-if="loading && tasks.length === 0">
-                        <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading tasks...</div>
+                        <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载任务...</div>
                     </template>
                     <template x-if="error">
-                        <div class="text-danger p-4"><i class="bi bi-exclamation-triangle"></i> Error loading tasks</div>
+                        <div class="text-danger p-4"><i class="bi bi-exclamation-triangle"></i> 加载任务出错</div>
                     </template>
                     <template x-if="!loading && !error && tasks.length === 0">
-                        <div class="empty-hint"><i class="bi bi-info-circle"></i> No recent tasks</div>
+                        <div class="empty-hint"><i class="bi bi-info-circle"></i> 暂无最近任务</div>
                     </template>
                     <table class="tbl" x-show="tasks.length > 0">
                         <tbody>
@@ -240,13 +240,13 @@
                                     <td>
                                         <div class="nm" style="font-size:12.5px" x-text="displayName(task)"></div>
                                         <div class="text-faint" style="font-size:11px">
-                                            Started: <span x-text="fmtDateTime(task.starttime)"></span>
+                                            开始：<span x-text="fmtDateTime(task.starttime)"></span>
                                             <template x-if="task.endtime">
-                                                <span> · Ended: <span x-text="fmtDateTime(task.endtime)"></span></span>
+                                                <span> · 结束：<span x-text="fmtDateTime(task.endtime)"></span></span>
                                             </template>
                                         </div>
                                     </td>
-                                    <td class="text-faint mono" style="font-size:11px;text-align:right" x-text="task.status || 'unknown'"></td>
+                                    <td class="text-faint mono" style="font-size:11px;text-align:right" x-text="task.status || '未知'"></td>
                                 </tr>
                             </template>
                         </tbody>
@@ -259,14 +259,14 @@
     <!-- Configuration Details -->
     <div class="col-12 col-xl-8">
         <div class="card-x h-100">
-            <div class="cx-head"><i class="bi bi-sliders" style="color:var(--accent)"></i><span class="cx-title">Configuration</span></div>
+            <div class="cx-head"><i class="bi bi-sliders" style="color:var(--accent)"></i><span class="cx-title">配置</span></div>
             <div class="cx-body" style="max-height: 620px; overflow-y: auto;">
                 <div class="cfg-grid">
 
                 <!-- CPU Configuration -->
                 {% if parsed_config.cpu %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-cpu"></i> Processor</h6>
+                    <h6><i class="bi bi-cpu"></i> 处理器</h6>
                     {% for key, value in parsed_config.cpu.items() %}
                     <div class="kv"><span class="k">{{ key|title }}</span><span class="v">{{ value }}</span></div>
                     {% endfor %}
@@ -276,7 +276,7 @@
                 <!-- Memory Configuration -->
                 {% if parsed_config.memory %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-memory"></i> Memory</h6>
+                    <h6><i class="bi bi-memory"></i> 内存</h6>
                     {% for key, value in parsed_config.memory.items() %}
                     <div class="kv">
                         <span class="k">{{ key|title }}</span>
@@ -296,7 +296,7 @@
                 <!-- Network Configuration -->
                 {% if parsed_config.network %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-ethernet"></i> Network</h6>
+                    <h6><i class="bi bi-ethernet"></i> 网络</h6>
                     {% for net in parsed_config.network %}
                     <div class="{{ 'mb-2' if not loop.last else '' }}">
                         <div class="kv" style="border-bottom:0;padding-bottom:2px"><span class="k" style="font-weight:700;color:var(--text)">{{ net.interface }}</span><span></span></div>
@@ -313,7 +313,7 @@
                 <!-- Hard Disks -->
                 {% if parsed_config.disks %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-hdd"></i> Hard Disks</h6>
+                    <h6><i class="bi bi-hdd"></i> 硬盘</h6>
                     {% for disk in parsed_config.disks %}
                     <div class="kv">
                         <span class="k">{{ disk.device }}</span>
@@ -339,7 +339,7 @@
                 <!-- Cloud-init Drive -->
                 {% if parsed_config.cloudinit_drive %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-cloud-arrow-up"></i> Cloud-init Drive</h6>
+                    <h6><i class="bi bi-cloud-arrow-up"></i> Cloud-init 驱动器</h6>
                     <div class="kv">
                         <span class="k">{{ parsed_config.cloudinit_drive.device }} <span class="type-chip">Cloud-init</span></span>
                         <span class="v mono" style="font-size:10.5px">{{ parsed_config.cloudinit_drive.details or parsed_config.cloudinit_drive.config }}</span>
@@ -350,7 +350,7 @@
                 <!-- Connected Devices -->
                 {% if parsed_config.devices %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-device-hdd"></i> Connected Devices</h6>
+                    <h6><i class="bi bi-device-hdd"></i> 已连接设备</h6>
                     {% for device in parsed_config.devices %}
                     <div class="kv"><span class="k">{{ device.device }}</span><span class="v mono" style="font-size:10.5px">{{ device.config }}</span></div>
                     {% endfor %}
@@ -364,11 +364,11 @@
                     {% for key, value in parsed_config.cloud_init.items() %}
                     <div class="kv">
                         <span class="k">
-                            {% if key == 'ciuser' %}Default User
-                            {% elif key == 'sshkeys' %}SSH Keys
-                            {% elif key.startswith('ipconfig') %}IP Config {{ key[-1] }}
-                            {% elif key == 'nameserver' %}DNS Server
-                            {% elif key == 'searchdomain' %}Search Domain
+                            {% if key == 'ciuser' %}默认用户
+                            {% elif key == 'sshkeys' %}SSH 密钥
+                            {% elif key.startswith('ipconfig') %}IP 配置 {{ key[-1] }}
+                            {% elif key == 'nameserver' %}DNS 服务器
+                            {% elif key == 'searchdomain' %}搜索域
                             {% else %}{{ key|title }}
                             {% endif %}
                         </span>
@@ -376,7 +376,7 @@
                             {% if key == 'sshkeys' and value.parsed %}
                                 <div x-data="{ open: false }">
                                 <div class="d-flex justify-content-between align-items-center gap-2">
-                                    <span>{{ value.parsed|length }} SSH key(s)</span>
+                                    <span>{{ value.parsed|length }} 个 SSH 密钥</span>
                                     <button class="act-btn" type="button"
                                             data-bs-toggle="collapse"
                                             data-bs-target="#sshKeysCollapse"
@@ -398,7 +398,7 @@
                                 </div>
                             {% elif key == 'sshkeys' %}
                                 <span class="text-truncate d-inline-block" style="max-width: 200px;" title="{{ value }}">
-                                    SSH keys configured
+                                    已配置 SSH 密钥
                                 </span>
                             {% else %}
                                 {{ value }}
@@ -412,7 +412,7 @@
                 <!-- General Settings -->
                 {% if parsed_config.general %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-gear"></i> General</h6>
+                    <h6><i class="bi bi-gear"></i> 常规</h6>
                     {% for key, value in parsed_config.general.items() %}
                     <div class="kv"><span class="k">{{ key|title }}</span><span class="v">{{ value }}</span></div>
                     {% endfor %}
@@ -422,7 +422,7 @@
                 <!-- Other Settings -->
                 {% if parsed_config.other %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-three-dots"></i> Other Settings</h6>
+                    <h6><i class="bi bi-three-dots"></i> 其他设置</h6>
                     {% for key, value in parsed_config.other.items() %}
                     <div class="kv"><span class="k">{{ key }}</span><span class="v">{{ value }}</span></div>
                     {% endfor %}
@@ -441,7 +441,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title">
-                    <i class="bi bi-arrow-left-right"></i> Migrate {{ 'VM' if vm_type == 'qemu' else 'Container' }} {{ vmid }}
+                    <i class="bi bi-arrow-left-right"></i> 迁移{{ '虚拟机' if vm_type == 'qemu' else '容器' }} {{ vmid }}
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
@@ -450,14 +450,14 @@
                     {% if vm_type == 'lxc' %}
                     <div class="callout info mb-3">
                         <i class="bi bi-info-circle"></i>
-                        <div><div class="t">Note</div><div class="b">LXC containers don't support live migration. The container will be restarted during the migration process.</div></div>
+                        <div><div class="t">注意</div><div class="b">LXC 容器不支持在线迁移。迁移过程中容器将会重启。</div></div>
                     </div>
                     {% endif %}
 
                     <div class="field">
-                        <label>Target Node</label>
+                        <label>目标节点</label>
                         <select class="inp" name="target_node" x-model="targetNode" @change="loadStorages()" required>
-                            <option value="">Select target node...</option>
+                            <option value="">选择目标节点...</option>
                             {% for target in available_nodes %}
                             <option value="{{ target }}">{{ target }}</option>
                             {% endfor %}
@@ -465,20 +465,20 @@
                     </div>
 
                     <div class="field mb-0">
-                        <label>Target Storage (Optional)</label>
+                        <label>目标存储（可选）</label>
                         <select class="inp" name="target_storage" x-model="targetStorage">
-                            <option value="">Keep current storage locations</option>
+                            <option value="">保持当前存储位置</option>
                             <template x-for="s in storages" :key="s.storage">
-                                <option :value="s.storage" x-text="s.storage + ' (' + s.type + ')' + (s.available_gb !== undefined ? ' - ' + s.available_gb + ' GB free' : '')"></option>
+                                <option :value="s.storage" x-text="s.storage + ' (' + s.type + ')' + (s.available_gb !== undefined ? ' - 可用 ' + s.available_gb + ' GB' : '')"></option>
                             </template>
                         </select>
-                        <div class="hint">Leave empty to keep disks on current storage</div>
+                        <div class="hint">留空以保持磁盘在当前存储上</div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="submit" class="btn-x primary">
-                        <i class="bi bi-arrow-right-circle"></i> Migrate
+                        <i class="bi bi-arrow-right-circle"></i> 迁移
                     </button>
                 </div>
             </form>
@@ -494,7 +494,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" style="color:var(--danger)">
-                    <i class="bi bi-exclamation-triangle"></i> Delete {{ 'Container' if vm_type == 'lxc' else 'VM' }} {{ vmid }}
+                    <i class="bi bi-exclamation-triangle"></i> 删除{{ '容器' if vm_type == 'lxc' else '虚拟机' }} {{ vmid }}
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
             </div>
@@ -503,10 +503,10 @@
                     <div class="d-flex gap-3">
                         <i class="bi bi-exclamation-triangle-fill" style="color:var(--danger);font-size:22px"></i>
                         <div style="flex:1">
-                            <div style="font-weight:700;margin-bottom:4px">This action cannot be undone!</div>
+                            <div style="font-weight:700;margin-bottom:4px">此操作无法撤销！</div>
                             <div class="sec-sub" style="color:var(--text-muted)">
-                                Are you sure you want to delete {{ 'container' if vm_type == 'lxc' else 'VM' }} <strong>{{ config.name or vmid }}</strong>?
-                                This will permanently remove {{ 'container' if vm_type == 'lxc' else 'VM' }} configuration, all disks and data, and all snapshots (if any).
+                                确定要删除{{ '容器' if vm_type == 'lxc' else '虚拟机' }} <strong>{{ config.name or vmid }}</strong> 吗？
+                                此操作将永久删除该{{ '容器' if vm_type == 'lxc' else '虚拟机' }}的配置、所有磁盘和数据，以及所有快照（如有）。
                             </div>
                         </div>
                     </div>
@@ -524,12 +524,12 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                 <button type="button" class="btn-x" style="background:var(--danger);border-color:var(--danger);color:#fff" @click="run()"
                         :disabled="deleting || !canDelete">
                     <span x-show="deleting" class="spinner-border spinner-border-sm me-1" role="status"></span>
                     <span x-show="!deleting"><i class="bi bi-trash"></i></span>
-                    Delete {{ 'Container' if vm_type == 'lxc' else 'VM' }}
+                    删除{{ '容器' if vm_type == 'lxc' else '虚拟机' }}
                 </button>
             </div>
         </div>
@@ -539,23 +539,23 @@
 <!-- LXC Advanced Summary (read-only) -->
 <div class="card-x mt-3" x-data="lxcSummary()">
     <div class="cx-head">
-        <i class="bi bi-sliders" style="color:var(--accent)"></i><span class="cx-title">Advanced / Passthrough</span>
+        <i class="bi bi-sliders" style="color:var(--accent)"></i><span class="cx-title">高级 / 直通</span>
         <a href="{{ url_for('vm_edit', node=node, vmid=vmid) }}" class="btn-x sm ms-auto" style="text-decoration:none">
-            <i class="bi bi-pencil-square"></i> Configure
+            <i class="bi bi-pencil-square"></i> 配置
         </a>
     </div>
     <div class="cx-body">
         <template x-if="loading">
-            <div class="text-muted small"><div class="spinner-border spinner-border-sm me-1" role="status"></div> Loading…</div>
+            <div class="text-muted small"><div class="spinner-border spinner-border-sm me-1" role="status"></div> 加载中…</div>
         </template>
         <template x-if="!loading && !hasAny">
-            <div class="empty-hint">No advanced configuration. <a href="{{ url_for('vm_edit', node=node, vmid=vmid) }}">Configure</a></div>
+            <div class="empty-hint">暂无高级配置。<a href="{{ url_for('vm_edit', node=node, vmid=vmid) }}">配置</a></div>
         </template>
         <template x-if="!loading && hasAny">
             <div class="vstack gap-2">
                 <template x-if="enabledFlags.length > 0">
                     <div>
-                        <span class="text-faint" style="font-size:11px" class="me-2">Flags</span>
+                        <span class="text-faint" style="font-size:11px" class="me-2">标志</span>
                         <template x-for="f in enabledFlags" :key="f">
                             <span class="tag me-1" x-text="f"></span>
                         </template>
@@ -563,7 +563,7 @@
                 </template>
                 <template x-if="devices.length > 0">
                     <div>
-                        <span class="text-faint" style="font-size:11px" class="me-2">Devices</span>
+                        <span class="text-faint" style="font-size:11px" class="me-2">设备</span>
                         <template x-for="d in devices" :key="d.key">
                             <span class="tag me-1" x-text="d.path.split('/').pop()"></span>
                         </template>
@@ -571,7 +571,7 @@
                 </template>
                 <template x-if="mounts.length > 0">
                     <div>
-                        <span class="text-faint" style="font-size:11px" class="me-2">Mounts</span>
+                        <span class="text-faint" style="font-size:11px" class="me-2">挂载点</span>
                         <template x-for="m in mounts" :key="m.key">
                             <span class="tag me-1" x-text="m.mp"></span>
                         </template>
@@ -673,7 +673,7 @@ function vmMetrics(node, vmid) {
   // (Alpine's Proxy corrupts Chart.js internals: this.options.events → undefined).
   let charts = null;
   return {
-    timeframe: 'day', lastUpdate: 'Loading...', loading: false, _poller: null,
+    timeframe: 'day', lastUpdate: '加载中...', loading: false, _poller: null,
     init() {
       const cpuCtx = this.$refs.cpu.getContext('2d');
       const memCtx = this.$refs.memory.getContext('2d');
@@ -683,27 +683,27 @@ function vmMetrics(node, vmid) {
       charts = {
         cpu: new Chart(cpuCtx, {
           type: 'line',
-          data: { labels: [], datasets: [dataset(cpuCtx, 'CPU Usage (%)', accent, true)] },
+          data: { labels: [], datasets: [dataset(cpuCtx, 'CPU 使用率 (%)', accent, true)] },
           options: themedOptions({ pct: true, max: 100 }),
         }),
         memory: new Chart(memCtx, {
           type: 'line',
-          data: { labels: [], datasets: [dataset(memCtx, 'Memory Usage (%)', violet, true)] },
+          data: { labels: [], datasets: [dataset(memCtx, '内存使用率 (%)', violet, true)] },
           options: themedOptions({ pct: true, max: 100 }),
         }),
         network: new Chart(netCtx, {
           type: 'line',
           data: { labels: [], datasets: [
-            dataset(netCtx, 'Network In (MB)', ok, false),
-            dataset(netCtx, 'Network Out (MB)', accent, false),
+            dataset(netCtx, '网络入站 (MB)', ok, false),
+            dataset(netCtx, '网络出站 (MB)', accent, false),
           ] },
           options: themedOptions(),
         }),
         disk: new Chart(diskCtx, {
           type: 'line',
           data: { labels: [], datasets: [
-            dataset(diskCtx, 'Disk Read (MB)', warn, false),
-            dataset(diskCtx, 'Disk Write (MB)', accent, false),
+            dataset(diskCtx, '磁盘读取 (MB)', warn, false),
+            dataset(diskCtx, '磁盘写入 (MB)', accent, false),
           ] },
           options: themedOptions(),
         }),
@@ -730,10 +730,10 @@ function vmMetrics(node, vmid) {
           charts.memory.data.labels = labels; charts.memory.data.datasets[0].data = h.memory; charts.memory.update('none');
           charts.network.data.labels = labels; charts.network.data.datasets[0].data = h.network_in; charts.network.data.datasets[1].data = h.network_out; charts.network.update('none');
           charts.disk.data.labels = labels; charts.disk.data.datasets[0].data = h.disk_read; charts.disk.data.datasets[1].data = h.disk_write; charts.disk.update('none');
-          this.lastUpdate = `Last update: ${new Date().toLocaleTimeString()}`;
+          this.lastUpdate = `最近更新：${new Date().toLocaleTimeString()}`;
         }
       } catch(e) {
-        this.lastUpdate = `Error: ${e.message}`;
+        this.lastUpdate = `出错：${e.message}`;
       } finally { this.loading = false; }
     },
     refresh() { this.load(); },
@@ -749,8 +749,8 @@ function vmDelete(node, vmid) {
     // Can only delete a stopped VM that isn't mid-operation (clone/migrate/…).
     get canDelete() { return this.isStopped && !this.busy; },
     get warnMsg() {
-      if (this.busy) return `Busy: ${lockLabel(this.lock)} Wait for the operation to finish.`;
-      return `Must be stopped before deletion. Current status: ${this.status}.`;
+      if (this.busy) return `忙碌中：${lockLabel(this.lock)}请等待操作完成。`;
+      return `删除前必须先停止。当前状态：${this.status}。`;
     },
     init() {
       this.status = this.$el.dataset.status || '';
@@ -767,7 +767,7 @@ function vmDelete(node, vmid) {
     },
     async run() {
       this.deleting = true;
-      this.statusMsg = 'Deleting...';
+      this.statusMsg = '正在删除...';
       this.statusType = 'info';
       try {
         const data = await ProxUtils.apiJson(`/api/vm/${node}/${vmid}/delete`, {
@@ -778,12 +778,12 @@ function vmDelete(node, vmid) {
           this.statusType = 'success';
           setTimeout(() => { window.location.href = '/vms'; }, 2000);
         } else {
-          this.statusMsg = data.error || 'Deletion failed';
+          this.statusMsg = data.error || '删除失败';
           this.statusType = 'danger';
           this.deleting = false;
         }
       } catch {
-        this.statusMsg = 'Network error while deleting';
+        this.statusMsg = '删除时发生网络错误';
         this.statusType = 'danger';
         this.deleting = false;
       }
@@ -831,11 +831,11 @@ function lxcSummary() {
 
 // Friendly labels for Proxmox VM locks (set on the VM during clone/migrate/etc).
 const LOCK_LABELS = {
-  clone: 'Cloning…', migrate: 'Migrating…', backup: 'Backing up…',
-  snapshot: 'Snapshotting…', 'snapshot-delete': 'Deleting snapshot…',
-  rollback: 'Rolling back…', create: 'Creating…', destroyed: 'Destroyed',
-  suspending: 'Suspending…', suspended: 'Suspended', mounted: 'Mounted',
-  disk: 'Disk operation…', fstrim: 'Trimming disk…',
+  clone: '克隆中…', migrate: '迁移中…', backup: '备份中…',
+  snapshot: '快照中…', 'snapshot-delete': '删除快照中…',
+  rollback: '回滚中…', create: '创建中…', destroyed: '已销毁',
+  suspending: '挂起中…', suspended: '已挂起', mounted: '已挂载',
+  disk: '磁盘操作中…', fstrim: '磁盘整理中…',
 };
 function lockLabel(lock) {
   if (!lock) return '';
@@ -854,7 +854,7 @@ function vmStatus() {
     get isStopped() { return this.status === 'stopped'; },
     get statusLabel() {
       if (this.busy) return lockLabel(this.lock);
-      return this.isRunning ? 'Running' : this.isStopped ? 'Stopped' : (this.status || 'unknown');
+      return this.isRunning ? '运行中' : this.isStopped ? '已停止' : (this.status || '未知');
     },
     get statusClass() {
       if (this.busy) return 'bg-info text-dark';

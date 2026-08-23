@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard - Proxmox Manager{% endblock %}
+{% block title %}仪表盘 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div class="d-flex align-items-center flex-wrap gap-3 mb-4">
     <div class="me-auto">
-        <div class="sec-title">Cluster overview</div>
-        <div class="sec-sub">Live health and utilization across the current cluster</div>
+        <div class="sec-title">集群概览</div>
+        <div class="sec-sub">当前集群的实时健康状况与资源利用率</div>
     </div>
 </div>
 
@@ -15,31 +15,31 @@
     <div class="col-6 col-md-4 col-xl-2">
         <div class="stat">
             <div class="ico blue"><i class="bi bi-pc-display"></i></div>
-            <div><div class="val">{{ total_vms }}</div><div class="lbl">Virtual Machines</div></div>
+            <div><div class="val">{{ total_vms }}</div><div class="lbl">虚拟机</div></div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
         <div class="stat">
             <div class="ico violet"><i class="bi bi-box"></i></div>
-            <div><div class="val">{{ total_containers }}</div><div class="lbl">Containers</div></div>
+            <div><div class="val">{{ total_containers }}</div><div class="lbl">容器</div></div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
         <div class="stat">
             <div class="ico slate"><i class="bi bi-collection"></i></div>
-            <div><div class="val">{{ total_templates }}</div><div class="lbl">Templates</div></div>
+            <div><div class="val">{{ total_templates }}</div><div class="lbl">模板</div></div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
         <div class="stat">
             <div class="ico ok"><i class="bi bi-play-circle"></i></div>
-            <div><div class="val">{{ running }}</div><div class="lbl">Running</div></div>
+            <div><div class="val">{{ running }}</div><div class="lbl">运行中</div></div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
         <div class="stat">
             <div class="ico danger"><i class="bi bi-stop-circle"></i></div>
-            <div><div class="val">{{ stopped }}</div><div class="lbl">Stopped</div></div>
+            <div><div class="val">{{ stopped }}</div><div class="lbl">已停止</div></div>
         </div>
     </div>
     <div class="col-6 col-md-4 col-xl-2">
@@ -47,8 +47,8 @@
             <div class="ico slate"><i class="bi bi-hdd-network"></i></div>
             <div>
                 <div class="val">{{ total_nodes }}</div>
-                <div class="lbl">Nodes</div>
-                <div class="trend" style="color:var(--ok)"><i class="bi bi-circle-fill" style="font-size:6px"></i> {{ online_nodes }} online</div>
+                <div class="lbl">节点</div>
+                <div class="trend" style="color:var(--ok)"><i class="bi bi-circle-fill" style="font-size:6px"></i> {{ online_nodes }} 个在线</div>
             </div>
         </div>
     </div>
@@ -56,25 +56,25 @@
 
 <!-- Node health -->
 <div class="d-flex align-items-center gap-2 mb-2">
-    <div class="sec-title" style="font-size:14px">Node health</div>
+    <div class="sec-title" style="font-size:14px">节点健康状况</div>
 </div>
 
 <div class="card-x mb-4" x-data="dashboardNodes()">
     <div class="cx-head d-flex justify-content-between align-items-center">
-        <span class="cx-title"><i class="bi bi-hdd-rack"></i> Node Status</span>
-        <button class="icon-btn" style="width:32px;height:32px;font-size:15px" @click="refresh()" :disabled="loading" title="Refresh">
+        <span class="cx-title"><i class="bi bi-hdd-rack"></i> 节点状态</span>
+        <button class="icon-btn" style="width:32px;height:32px;font-size:15px" @click="refresh()" :disabled="loading" title="刷新">
             <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
         </button>
     </div>
     <div class="cx-body">
         <template x-if="loading && nodes.length === 0">
-            <div class="text-center py-3"><div class="spinner-border spinner-border-sm" role="status"></div> Loading node metrics...</div>
+            <div class="text-center py-3"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载节点指标...</div>
         </template>
         <template x-if="error">
-            <div class="text-danger p-3"><i class="bi bi-exclamation-triangle"></i> Error: <span x-text="error"></span></div>
+            <div class="text-danger p-3"><i class="bi bi-exclamation-triangle"></i> 错误：<span x-text="error"></span></div>
         </template>
         <template x-if="!loading && !error && nodes.length === 0">
-            <div class="empty-hint">No nodes available</div>
+            <div class="empty-hint">暂无节点</div>
         </template>
         <div class="node-strip" x-show="nodes.length > 0">
             <template x-for="node in nodes" :key="node.name">
@@ -82,8 +82,8 @@
                     <div class="nc-top">
                         <span class="nc-dot" :class="node.online ? 'online' : 'offline'"></span>
                         <div style="flex:1;min-width:0">
-                            <div class="nc-name" x-text="node.name || 'Unknown'"></div>
-                            <div class="nc-role" x-text="node.online ? fmtUptime(node.uptime) : 'Offline'"></div>
+                            <div class="nc-name" x-text="node.name || '未知'"></div>
+                            <div class="nc-role" x-text="node.online ? fmtUptime(node.uptime) : '离线'"></div>
                         </div>
                     </div>
                     <template x-if="node.online">
@@ -102,11 +102,11 @@
 <div class="row g-3">
     <div class="col-12 col-xl-4">
         <div class="card-x h-100">
-            <div class="cx-head"><i class="bi bi-cpu" style="color:var(--accent)"></i><span class="cx-title">Top CPU Usage</span></div>
+            <div class="cx-head"><i class="bi bi-cpu" style="color:var(--accent)"></i><span class="cx-title">CPU 使用率最高</span></div>
             <div class="cx-body tight">
                 {% if top_cpu %}
                 <table class="tbl">
-                    <thead><tr><th>Name</th><th>Node</th><th class="num">CPU</th></tr></thead>
+                    <thead><tr><th>名称</th><th>节点</th><th class="num">CPU</th></tr></thead>
                     <tbody>
                         {% for vm in top_cpu %}
                         <tr>
@@ -126,7 +126,7 @@
                     </tbody>
                 </table>
                 {% else %}
-                <div class="empty-hint">No running VMs</div>
+                <div class="empty-hint">没有正在运行的虚拟机</div>
                 {% endif %}
             </div>
         </div>
@@ -134,11 +134,11 @@
 
     <div class="col-12 col-xl-4">
         <div class="card-x h-100">
-            <div class="cx-head"><i class="bi bi-memory" style="color:var(--accent)"></i><span class="cx-title">Top Memory Usage</span></div>
+            <div class="cx-head"><i class="bi bi-memory" style="color:var(--accent)"></i><span class="cx-title">内存使用率最高</span></div>
             <div class="cx-body tight">
                 {% if top_memory %}
                 <table class="tbl">
-                    <thead><tr><th>Name</th><th>Node</th><th class="num">Memory</th></tr></thead>
+                    <thead><tr><th>名称</th><th>节点</th><th class="num">内存</th></tr></thead>
                     <tbody>
                         {% for vm in top_memory %}
                         <tr>
@@ -158,7 +158,7 @@
                     </tbody>
                 </table>
                 {% else %}
-                <div class="empty-hint">No running VMs</div>
+                <div class="empty-hint">没有正在运行的虚拟机</div>
                 {% endif %}
             </div>
         </div>
@@ -167,21 +167,21 @@
     <div class="col-12 col-xl-4">
         <div class="card-x h-100" x-data="dashboardTasks()">
             <div class="cx-head">
-                <i class="bi bi-clock-history" style="color:var(--accent)"></i><span class="cx-title">Recent Tasks</span>
-                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="refresh()" :disabled="loading" title="Refresh">
+                <i class="bi bi-clock-history" style="color:var(--accent)"></i><span class="cx-title">最近任务</span>
+                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="refresh()" :disabled="loading" title="刷新">
                     <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
                 </button>
-                <a href="{{ url_for('tasks') }}" style="font-size:12px;font-weight:600">View all</a>
+                <a href="{{ url_for('tasks') }}" style="font-size:12px;font-weight:600">查看全部</a>
             </div>
             <div class="cx-body tight" style="max-height:350px;overflow-y:auto">
                 <template x-if="loading && tasks.length === 0">
-                    <div class="text-center py-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading recent tasks...</div>
+                    <div class="text-center py-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载最近任务...</div>
                 </template>
                 <template x-if="error">
-                    <div class="text-danger p-3"><i class="bi bi-exclamation-triangle"></i> Error loading tasks</div>
+                    <div class="text-danger p-3"><i class="bi bi-exclamation-triangle"></i> 加载任务出错</div>
                 </template>
                 <template x-if="!loading && !error && tasks.length === 0">
-                    <div class="empty-hint"><i class="bi bi-info-circle"></i> No recent tasks</div>
+                    <div class="empty-hint"><i class="bi bi-info-circle"></i> 暂无最近任务</div>
                 </template>
                 <table class="tbl" x-show="tasks.length > 0">
                     <tbody>
@@ -195,7 +195,7 @@
                                 <td>
                                     <div class="nm" x-text="displayName(task)"></div>
                                     <div class="text-faint" style="font-size:11px">
-                                        <span x-text="task.node || 'Unknown'"></span>
+                                        <span x-text="task.node || '未知'"></span>
                                         <template x-if="task.id && isVmTask(task)">
                                             <span> · VM/CT <a :href="vmLink(task)" x-text="task.id"></a></span>
                                         </template>
