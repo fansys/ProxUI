@@ -34,8 +34,8 @@
 
         const isDark = theme === 'dark';
         icon.className = isDark ? 'bi bi-sun' : 'bi bi-moon-stars';
-        button.setAttribute('aria-label', isDark ? 'Switch to light mode' : 'Switch to dark mode');
-        button.setAttribute('title', isDark ? 'Switch to light mode' : 'Switch to dark mode');
+        button.setAttribute('aria-label', isDark ? '切换到浅色模式' : '切换到深色模式');
+        button.setAttribute('title', isDark ? '切换到浅色模式' : '切换到深色模式');
     }
 
     function applyTheme(theme, persist = true) {
