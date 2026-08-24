@@ -5562,10 +5562,39 @@ def run_cloud_template_job(job_id, node, params):
         }
 
         try:
-            proxmox.nodes(node).qemu.create(**vm_config)
-            job_queue.add_step(job_id, f"VM {vmid} created")
+            create_task = proxmox.nodes(node).qemu.create(**vm_config)
+
+            job_queue.add_step(
+                job_id,
+                f"VM create task started: {create_task}"
+            )
+
+            if create_task:
+                result = wait_for_task(
+                    proxmox,
+                    node,
+                    create_task,
+                    job_id,
+                    timeout=120
+                )
+
+                if not result["success"]:
+                    job_queue.set_failed(
+                        job_id,
+                        f"Failed to create VM: {result['error']}"
+                    )
+                    return
+
+            job_queue.add_step(
+                job_id,
+                f"VM {vmid} created successfully"
+            )
+
         except Exception as e:
-            job_queue.set_failed(job_id, f"Failed to create VM: {e}")
+            job_queue.set_failed(
+                job_id,
+                f"Failed to create VM: {e}"
+            )
             return
 
         job_queue.update_job(job_id, progress=50)
