@@ -21,6 +21,7 @@ def flask_app():
     """Create a Flask test app"""
     app.flask_app.config["TESTING"] = True
     app.flask_app.config["WTF_CSRF_ENABLED"] = False
+    app.config_file_exists = True
     return app.flask_app
 
 

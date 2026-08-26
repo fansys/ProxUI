@@ -67,6 +67,11 @@
             <i class="bi bi-terminal"></i> 控制台
         </a>
 
+        <!-- Adjust Resources -->
+        <button type="button" class="btn-x" data-bs-toggle="modal" data-bs-target="#editResourcesModal">
+            <i class="bi bi-sliders"></i> 调整资源
+        </button>
+
         <!-- Migration -->
         <button type="button" class="btn-x {{ 'disabled' if migration_info else '' }}"
                 data-bs-toggle="modal" data-bs-target="#migrateModal"
@@ -266,9 +271,25 @@
                 <!-- CPU Configuration -->
                 {% if parsed_config.cpu %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-cpu"></i> 处理器</h6>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="mb-0"><i class="bi bi-cpu"></i> 处理器</h6>
+                        <button type="button" class="btn-x sm" data-bs-toggle="modal" data-bs-target="#editResourcesModal" title="调整 CPU 与内存">
+                            <i class="bi bi-pencil-square"></i> 调整
+                        </button>
+                    </div>
                     {% for key, value in parsed_config.cpu.items() %}
-                    <div class="kv"><span class="k">{{ key|title }}</span><span class="v">{{ value }}</span></div>
+                    <div class="kv">
+                        <span class="k">
+                            {% if key == 'cores' %}核心数
+                            {% elif key == 'sockets' %}插槽数
+                            {% elif key == 'cpu' %}CPU 类型
+                            {% elif key == 'vcpus' %}vCPU
+                            {% elif key == 'cpulimit' %}CPU 限制
+                            {% elif key == 'cpuunits' %}CPU 权重
+                            {% else %}{{ key|title }}{% endif %}
+                        </span>
+                        <span class="v">{{ value }}</span>
+                    </div>
                     {% endfor %}
                 </div>
                 {% endif %}
@@ -276,14 +297,26 @@
                 <!-- Memory Configuration -->
                 {% if parsed_config.memory %}
                 <div class="cfg-box">
-                    <h6><i class="bi bi-memory"></i> 内存</h6>
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <h6 class="mb-0"><i class="bi bi-memory"></i> 内存</h6>
+                        <button type="button" class="btn-x sm" data-bs-toggle="modal" data-bs-target="#editResourcesModal" title="调整 CPU 与内存">
+                            <i class="bi bi-pencil-square"></i> 调整
+                        </button>
+                    </div>
                     {% for key, value in parsed_config.memory.items() %}
                     <div class="kv">
-                        <span class="k">{{ key|title }}</span>
+                        <span class="k">
+                            {% if key == 'memory' %}内存
+                            {% elif key == 'balloon' %}动态内存 (Balloon)
+                            {% elif key == 'swap' %}交换空间 (Swap)
+                            {% elif key == 'shares' %}内存权重
+                            {% else %}{{ key|title }}{% endif %}
+                        </span>
                         <span class="v">
-                            {% if key == 'memory' %}
+                            {% if key in ['memory', 'balloon', 'swap'] %}
                                 {{ (value|int / 1024)|round(1) if value|string|length > 3 else value }}
                                 {{ 'GB' if value|string|length > 3 else 'MB' }}
+                                {% if value|string|length > 3 %}<span class="text-faint mono" style="font-size:10.5px">({{ value }} MB)</span>{% endif %}
                             {% else %}
                                 {{ value }}
                             {% endif %}
@@ -530,6 +563,104 @@
                     <span x-show="deleting" class="spinner-border spinner-border-sm me-1" role="status"></span>
                     <span x-show="!deleting"><i class="bi bi-trash"></i></span>
                     删除{{ '容器' if vm_type == 'lxc' else '虚拟机' }}
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Resources (CPU & Memory) Modal -->
+<div class="modal fade" id="editResourcesModal" tabindex="-1"
+     x-data="quickEditResources('{{ node }}', '{{ vmid }}', '{{ vm_type }}', {{ config.cores or 1 }}, {{ config.sockets or 1 }}, '{{ config.cpu or 'host' }}', {{ config.memory or 512 }}, {{ config.swap or 512 }})">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">
+                    <i class="bi bi-sliders" style="color:var(--accent)"></i> 调整 CPU 与内存配置
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                {% if status.status == 'running' %}
+                <div class="callout warn mb-3">
+                    <i class="bi bi-exclamation-triangle"></i>
+                    <div>
+                        <div class="t">注意</div>
+                        <div class="b">{{ '虚拟机' if vm_type == 'qemu' else '容器' }}正在运行中。如未开启热插拔功能，CPU 和内存调整将在重启后生效。</div>
+                    </div>
+                </div>
+                {% endif %}
+
+                <template x-if="error">
+                    <div class="callout danger mb-3">
+                        <i class="bi bi-x-circle"></i>
+                        <div x-text="error"></div>
+                    </div>
+                </template>
+
+                <div class="mb-3">
+                    <div class="sub-h" style="margin-top:0"><i class="bi bi-cpu"></i> CPU 配置</div>
+                    <div class="row g-2">
+                        {% if vm_type != 'lxc' %}
+                        <div class="col-12">
+                            <label class="form-label small fw-semibold">CPU 类型 (CPU Type)</label>
+                            <select class="inp" x-model="cpuType">
+                                <option value="host">Host（推荐，直通宿主机特性）</option>
+                                <option value="kvm64">KVM64（通用兼容）</option>
+                                <option value="qemu64">QEMU64</option>
+                                <option value="x86-64-v2-AES">x86-64-v2-AES</option>
+                                <option value="x86-64-v2">x86-64-v2</option>
+                                <option value="x86-64-v3">x86-64-v3</option>
+                                <option value="max">Max</option>
+                                <option value="Haswell">Intel Haswell</option>
+                                <option value="Broadwell">Intel Broadwell</option>
+                                <option value="Skylake-Client">Intel Skylake</option>
+                                <option value="Cascadelake-Server">Intel Cascadelake</option>
+                                <option value="EPYC">AMD EPYC</option>
+                                <option value="EPYC-Rome">AMD EPYC Rome</option>
+                                <option value="EPYC-Milan">AMD EPYC Milan</option>
+                                <template x-if="cpuType && !['host', 'kvm64', 'qemu64', 'x86-64-v2-AES', 'x86-64-v2', 'x86-64-v3', 'max', 'Haswell', 'Broadwell', 'Skylake-Client', 'Cascadelake-Server', 'EPYC', 'EPYC-Rome', 'EPYC-Milan'].includes(cpuType)">
+                                    <option :value="cpuType" x-text="cpuType + ' (当前设置)'" selected></option>
+                                </template>
+                            </select>
+                        </div>
+                        {% endif %}
+                        <div class="{{ 'col-6' if vm_type != 'lxc' else 'col-12' }}">
+                            <label class="form-label small fw-semibold">核心数 (Cores)</label>
+                            <input type="number" class="inp" x-model.number="cores" min="1" max="128" required>
+                        </div>
+                        {% if vm_type != 'lxc' %}
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">插槽数 (Sockets)</label>
+                            <input type="number" class="inp" x-model.number="sockets" min="1" max="4" required>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <div class="sub-h" style="margin-top:0"><i class="bi bi-memory"></i> 内存配置</div>
+                    <div class="row g-2">
+                        <div class="{{ 'col-6' if vm_type == 'lxc' else 'col-12' }}">
+                            <label class="form-label small fw-semibold">内存 (MB)</label>
+                            <input type="number" class="inp" x-model.number="memory" min="64" max="4194304" step="64" required>
+                            <div class="text-faint mono mt-1" style="font-size:11px" x-text="'≈ ' + (memory >= 1024 ? (memory / 1024).toFixed(1) + ' GB' : memory + ' MB')"></div>
+                        </div>
+                        {% if vm_type == 'lxc' %}
+                        <div class="col-6">
+                            <label class="form-label small fw-semibold">交换空间 Swap (MB)</label>
+                            <input type="number" class="inp" x-model.number="swap" min="0" max="4194304" step="64" required>
+                            <div class="text-faint mono mt-1" style="font-size:11px" x-text="'≈ ' + (swap >= 1024 ? (swap / 1024).toFixed(1) + ' GB' : swap + ' MB')"></div>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn-x primary" @click="save()" :disabled="saving">
+                    <span x-show="saving" class="spinner-border spinner-border-sm me-1" role="status"></span>
+                    <i x-show="!saving" class="bi bi-check-lg"></i> 保存更改
                 </button>
             </div>
         </div>
@@ -896,11 +1027,63 @@ function vmStatus() {
   };
 }
 
+function quickEditResources(node, vmid, vmType, initialCores, initialSockets, initialCpu, initialMemory, initialSwap) {
+  return {
+    node, vmid, vmType,
+    cores: initialCores || 1,
+    sockets: initialSockets || 1,
+    cpuType: initialCpu || 'host',
+    memory: initialMemory || 512,
+    swap: initialSwap || 512,
+    saving: false,
+    error: '',
+    async save() {
+      this.saving = true;
+      this.error = '';
+      try {
+        const payload = {
+          cores: parseInt(this.cores) || 1,
+          memory: parseInt(this.memory) || 512,
+        };
+        if (this.vmType === 'qemu') {
+          payload.sockets = parseInt(this.sockets) || 1;
+          if (this.cpuType) {
+            payload.cpu = this.cpuType;
+          }
+        } else {
+          payload.swap = parseInt(this.swap) || 0;
+        }
+        const res = await ProxUtils.apiJson(`/api/vm/${this.node}/${this.vmid}/config`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.success) {
+          ProxUtils.notify(res.message || '配置更新成功', 'success');
+          const modalEl = document.getElementById('editResourcesModal');
+          if (modalEl) {
+            const modalInstance = bootstrap.Modal.getInstance(modalEl);
+            if (modalInstance) modalInstance.hide();
+          }
+          setTimeout(() => { window.location.reload(); }, 800);
+        } else {
+          this.error = res.error || '保存失败';
+        }
+      } catch (e) {
+        this.error = e.message || '请求失败';
+      } finally {
+        this.saving = false;
+      }
+    }
+  };
+}
+
 function register() {
   window.Alpine.data('vmTasks', vmTasks);
   window.Alpine.data('vmMetrics', vmMetrics);
   window.Alpine.data('vmDelete', vmDelete);
   window.Alpine.data('vmStatus', vmStatus);
+  window.Alpine.data('quickEditResources', quickEditResources);
   window.Alpine.data('migrateStorages', migrateStorages);
   {% if vm_type == 'lxc' %}
   window.Alpine.data('lxcSummary', lxcSummary);

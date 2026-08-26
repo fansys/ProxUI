@@ -317,6 +317,20 @@ class TestVMManagement(unittest.TestCase):
         self.assertEqual(result["other"]["digest"], "abc123")
         self.assertEqual(result["other"]["unknown_field"], "value")
 
+    def test_parse_lxc_configuration_swap_and_cores(self):
+        """Test LXC configuration parsing for swap and cores without sockets"""
+        config = {
+            "cores": 4,
+            "memory": 1024,
+            "swap": 512,
+            "hostname": "ct-test",
+        }
+        result = parse_vm_configuration(config, "lxc")
+        self.assertEqual(result["cpu"]["cores"], 4)
+        self.assertNotIn("sockets", result["cpu"])
+        self.assertEqual(result["memory"]["memory"], 1024)
+        self.assertEqual(result["memory"]["swap"], 512)
+
     def test_parse_ssh_keys(self):
         """Test SSH keys parsing"""
         # URL-encoded SSH keys string

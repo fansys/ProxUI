@@ -174,12 +174,24 @@
                         <div class="field">
                             <label for="cpu_type">CPU 类型</label>
                             <select class="inp" id="cpu_type" name="cpu_type">
-                                <option value="host">Host（推荐）</option>
-                                <option value="kvm64">KVM64</option>
-                                <option value="qemu64">QEMU64</option>
-                                <option value="Haswell">Intel Haswell</option>
-                                <option value="Skylake-Client">Intel Skylake</option>
-                                <option value="EPYC">AMD EPYC</option>
+                                {% set current_cpu = config.cpu or 'host' %}
+                                <option value="host" {% if current_cpu == 'host' %}selected{% endif %}>Host（推荐，直通宿主机特性）</option>
+                                <option value="kvm64" {% if current_cpu == 'kvm64' %}selected{% endif %}>KVM64（通用兼容）</option>
+                                <option value="qemu64" {% if current_cpu == 'qemu64' %}selected{% endif %}>QEMU64</option>
+                                <option value="x86-64-v2-AES" {% if current_cpu == 'x86-64-v2-AES' %}selected{% endif %}>x86-64-v2-AES</option>
+                                <option value="x86-64-v2" {% if current_cpu == 'x86-64-v2' %}selected{% endif %}>x86-64-v2</option>
+                                <option value="x86-64-v3" {% if current_cpu == 'x86-64-v3' %}selected{% endif %}>x86-64-v3</option>
+                                <option value="max" {% if current_cpu == 'max' %}selected{% endif %}>Max</option>
+                                <option value="Haswell" {% if current_cpu == 'Haswell' %}selected{% endif %}>Intel Haswell</option>
+                                <option value="Broadwell" {% if current_cpu == 'Broadwell' %}selected{% endif %}>Intel Broadwell</option>
+                                <option value="Skylake-Client" {% if current_cpu == 'Skylake-Client' %}selected{% endif %}>Intel Skylake</option>
+                                <option value="Cascadelake-Server" {% if current_cpu == 'Cascadelake-Server' %}selected{% endif %}>Intel Cascadelake</option>
+                                <option value="EPYC" {% if current_cpu == 'EPYC' %}selected{% endif %}>AMD EPYC</option>
+                                <option value="EPYC-Rome" {% if current_cpu == 'EPYC-Rome' %}selected{% endif %}>AMD EPYC Rome</option>
+                                <option value="EPYC-Milan" {% if current_cpu == 'EPYC-Milan' %}selected{% endif %}>AMD EPYC Milan</option>
+                                {% if current_cpu not in ['host', 'kvm64', 'qemu64', 'x86-64-v2-AES', 'x86-64-v2', 'x86-64-v3', 'max', 'Haswell', 'Broadwell', 'Skylake-Client', 'Cascadelake-Server', 'EPYC', 'EPYC-Rome', 'EPYC-Milan'] %}
+                                <option value="{{ current_cpu }}" selected>{{ current_cpu }} (当前设置)</option>
+                                {% endif %}
                             </select>
                         </div>
 
@@ -2715,7 +2727,19 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
 
                 // Populate common form fields
-                document.getElementById('autostart').checked = (data.onboot === 1);
+                if (data.onboot !== undefined) {
+                    document.getElementById('autostart').checked = (data.onboot === 1);
+                }
+
+                const coresInput = document.getElementById('cores');
+                if (coresInput && data.cores !== undefined) {
+                    coresInput.value = data.cores;
+                }
+
+                const memoryInput = document.getElementById('memory');
+                if (memoryInput && data.memory !== undefined) {
+                    memoryInput.value = data.memory;
+                }
 
                 if (vmType === 'lxc') {
                     // LXC-specific fields
@@ -2730,9 +2754,27 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 } else {
                     // QEMU-specific fields
+                    const socketsInput = document.getElementById('sockets');
+                    if (socketsInput && data.sockets !== undefined) {
+                        socketsInput.value = data.sockets;
+                    }
+
                     if (data.cpu) {
                         const cpuTypeSelect = document.getElementById('cpu_type');
                         if (cpuTypeSelect) {
+                            let optionExists = false;
+                            for (let i = 0; i < cpuTypeSelect.options.length; i++) {
+                                if (cpuTypeSelect.options[i].value === data.cpu) {
+                                    optionExists = true;
+                                    break;
+                                }
+                            }
+                            if (!optionExists) {
+                                const opt = document.createElement('option');
+                                opt.value = data.cpu;
+                                opt.text = `${data.cpu} (当前设置)`;
+                                cpuTypeSelect.appendChild(opt);
+                            }
                             cpuTypeSelect.value = data.cpu;
                         }
                     }
@@ -2784,9 +2826,11 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('loadingOverlay').classList.add('d-flex');
 
         // Collect form data - common fields
+        const coresVal = parseInt(document.getElementById('cores').value);
+        const memoryVal = parseInt(document.getElementById('memory').value);
         const formData = {
-            cores: parseInt(document.getElementById('cores').value),
-            memory: parseInt(document.getElementById('memory').value),
+            cores: isNaN(coresVal) ? 1 : coresVal,
+            memory: isNaN(memoryVal) ? 512 : memoryVal,
             onboot: document.getElementById('autostart').checked ? 1 : 0
         };
 
@@ -2810,7 +2854,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
             const socketsInput = document.getElementById('sockets');
             if (socketsInput) {
-                formData.sockets = parseInt(socketsInput.value);
+                formData.sockets = parseInt(socketsInput.value) || 1;
             }
         }
 
@@ -2843,7 +2887,7 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('loadingOverlay').classList.add('d-none');
 
             if (data.success) {
-                showNotification('虚拟机配置更新成功', 'success');
+                showNotification(data.message || '配置更新成功', 'success');
 
                 if (redirectAfterSave) {
                     // Redirect back to VM details after brief delay

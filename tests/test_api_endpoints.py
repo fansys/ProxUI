@@ -287,7 +287,42 @@ class TestAPIEndpoints(unittest.TestCase):
         self.assertTrue(data["success"])
 
         # Verify the API was called with correct parameters
-        mock_connection.nodes.return_value.qemu.return_value.config.put.assert_called_once()
+        mock_connection.nodes.return_value.qemu.return_value.config.put.assert_called_once_with(
+            cores=4, memory=4096, net0="virtio,bridge=vmbr1"
+        )
+
+    @patch("app.get_proxmox_connection")
+    def test_api_lxc_config_put_cpu_memory(self, mock_get_connection):
+        """Test LXC container CPU and memory update"""
+        mock_connection = Mock()
+        # Mock LXC by raising exception on qemu status
+        mock_connection.nodes.return_value.qemu.return_value.status.current.get.side_effect = Exception("Not a QEMU VM")
+        mock_connection.nodes.return_value.lxc.return_value.status.current.get.return_value = {"status": "running"}
+        mock_connection.nodes.return_value.lxc.return_value.config.put.return_value = None
+        mock_get_connection.return_value = mock_connection
+
+        config_update = {
+            "cores": 4,
+            "memory": 2048,
+            "swap": 1024,
+            "sockets": 2,  # Should be ignored for LXC
+            "cpu": "host",  # Should be ignored for LXC
+        }
+
+        response = self.client.put(
+            "/api/vm/test-node/200/config",
+            data=json.dumps(config_update),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertTrue(data["success"])
+        self.assertTrue(data["restart_required"])
+
+        # Verify only LXC-valid parameters are passed
+        mock_connection.nodes.return_value.lxc.return_value.config.put.assert_called_once_with(
+            cores=4, memory=2048, swap=1024
+        )
 
     @patch("app.get_proxmox_connection")
     def test_api_vm_resize_disk(self, mock_get_connection):

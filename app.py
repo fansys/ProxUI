@@ -480,7 +480,7 @@ import os
 try:
     CONFIG_FILE_PATH = os.environ.get("CONFIG_FILE_PATH", "/app/data/config.toml")
     os.makedirs(os.path.dirname(CONFIG_FILE_PATH), exist_ok=True)
-except PermissionError:
+except (PermissionError, OSError):
     # Fallback to local data directory for development
     CONFIG_FILE_PATH = "./data/config.toml"
     os.makedirs(os.path.dirname(CONFIG_FILE_PATH), exist_ok=True)
@@ -1246,7 +1246,7 @@ def parse_vm_configuration(config, vm_type="qemu"):
             parsed_config["cpu"][key] = value
 
         # Memory Configuration
-        elif key in ["memory", "balloon", "shares"]:
+        elif key in ["memory", "balloon", "shares", "swap"]:
             parsed_config["memory"][key] = value
 
         # Network Configuration
@@ -1348,13 +1348,18 @@ def parse_vm_configuration(config, vm_type="qemu"):
 
     # Add default CPU values if CPU section is empty (Proxmox defaults)
     if not parsed_config["cpu"]:
-        parsed_config["cpu"] = {"sockets": 1, "cores": 1}
+        if vm_type == "qemu":
+            parsed_config["cpu"] = {"sockets": 1, "cores": 1}
+        else:
+            parsed_config["cpu"] = {"cores": 1}
     else:
         # Ensure default values exist if not specified
-        if "sockets" not in parsed_config["cpu"]:
+        if vm_type == "qemu" and "sockets" not in parsed_config["cpu"]:
             parsed_config["cpu"]["sockets"] = 1
         if "cores" not in parsed_config["cpu"]:
             parsed_config["cpu"]["cores"] = 1
+        if vm_type == "lxc":
+            parsed_config["cpu"].pop("sockets", None)
 
     return parsed_config
 
@@ -4490,10 +4495,17 @@ def api_vm_config(node, vmid):
 
     # Determine if this is a QEMU VM or LXC container
     vm_type = "qemu"
+    is_running = False
     try:
-        proxmox.nodes(node).qemu(vmid).status.current.get()
+        current_status = proxmox.nodes(node).qemu(vmid).status.current.get()
+        is_running = current_status.get("status") == "running"
     except:
         vm_type = "lxc"
+        try:
+            current_status = proxmox.nodes(node).lxc(vmid).status.current.get()
+            is_running = current_status.get("status") == "running"
+        except:
+            pass
 
     try:
         if request.method == "GET":
@@ -4515,32 +4527,44 @@ def api_vm_config(node, vmid):
             params = {}
 
             # CPU configuration
-            if "cpu" in data:
-                params["cpu"] = data["cpu"]
-            if "sockets" in data:
-                params["sockets"] = int(data["sockets"])
-            if "cores" in data:
+            if vm_type == "qemu":
+                if "cpu" in data and data["cpu"]:
+                    params["cpu"] = str(data["cpu"])
+                if "sockets" in data and data["sockets"] is not None and data["sockets"] != "":
+                    params["sockets"] = int(data["sockets"])
+                if "vcpus" in data and data["vcpus"] is not None and data["vcpus"] != "":
+                    params["vcpus"] = int(data["vcpus"])
+
+            if "cores" in data and data["cores"] is not None and data["cores"] != "":
                 params["cores"] = int(data["cores"])
+            if "cpulimit" in data and data["cpulimit"] is not None and data["cpulimit"] != "":
+                params["cpulimit"] = float(data["cpulimit"])
+            if "cpuunits" in data and data["cpuunits"] is not None and data["cpuunits"] != "":
+                params["cpuunits"] = int(data["cpuunits"])
 
             # Memory configuration
-            if "memory" in data:
+            if "memory" in data and data["memory"] is not None and data["memory"] != "":
                 params["memory"] = int(data["memory"])
+            if "balloon" in data and vm_type == "qemu" and data["balloon"] is not None and data["balloon"] != "":
+                params["balloon"] = int(data["balloon"])
+            if "shares" in data and data["shares"] is not None and data["shares"] != "":
+                params["shares"] = int(data["shares"])
 
             # LXC-specific: Swap configuration
-            if "swap" in data and vm_type == "lxc":
+            if "swap" in data and vm_type == "lxc" and data["swap"] is not None and data["swap"] != "":
                 params["swap"] = int(data["swap"])
 
             # LXC-specific: Hostname
-            if "hostname" in data and vm_type == "lxc":
-                params["hostname"] = data["hostname"]
+            if "hostname" in data and vm_type == "lxc" and data["hostname"]:
+                params["hostname"] = str(data["hostname"]).strip()
 
             # Boot configuration
-            if "onboot" in data:
+            if "onboot" in data and data["onboot"] is not None and data["onboot"] != "":
                 params["onboot"] = int(data["onboot"])
 
             # Display configuration (QEMU only)
-            if "vga" in data and vm_type == "qemu":
-                params["vga"] = data["vga"]
+            if "vga" in data and vm_type == "qemu" and data["vga"]:
+                params["vga"] = str(data["vga"]).strip()
 
             # Network interfaces (net0, net1, etc.)
             import re
@@ -4569,8 +4593,12 @@ def api_vm_config(node, vmid):
             else:
                 proxmox.nodes(node).lxc(vmid).config.put(**params)
 
+            msg = "配置更新成功"
+            if is_running:
+                msg += "（若未开启热插拔需重启生效）"
+
             return jsonify(
-                {"success": True, "message": "Configuration updated successfully"}
+                {"success": True, "message": msg, "restart_required": is_running}
             )
 
     except Exception as e:
