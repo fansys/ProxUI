@@ -5,6 +5,10 @@
 {% block content %}
 <div class="mb-3"><a href="{{ url_for('vms') }}" class="back-link"><i class="bi bi-arrow-left"></i> 虚拟机与容器</a></div>
 
+<!-- vmBackups wraps vmStatus so the backup action and the backup tile share
+     one component; its members are prefixed so nothing shadows vmStatus. -->
+<div x-data="vmBackups('{{ node }}', '{{ vmid }}')" x-cloak>
+
 <!-- vmStatus wraps the header actions + status bar so both react to the live
      status polled every 5s (data-* attrs seed the initial values). -->
 <div x-data="vmStatus"
@@ -31,11 +35,23 @@
          status (:class object syntax; Jinja sets the initial class).
          Hidden while the VM is locked (clone/migrate/etc.). -->
     <div class="d-flex flex-wrap gap-2">
+{% if config.template %}
+        {# Proxmox refuses to start a template; cloning is what it's for.
+           The clone page is QEMU-only, so LXC templates get no button. #}
+        {% if vm_type == 'qemu' %}
+        <a href="{{ url_for('vm_clone', node=node, vmid=vmid) }}"
+           class="btn-x primary {{ 'd-none' if status.lock else '' }}"
+           :class="{ 'd-none': busy }" style="text-decoration:none">
+            <i class="bi bi-files"></i> Clone
+        </a>
+        {% endif %}
+{% else %}
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='start') }}"
               class="d-inline {{ '' if (status.status == 'stopped' and not status.lock) else 'd-none' }}"
               :class="{ 'd-none': !isStopped || busy }">
             <button type="submit" class="btn-x primary"><i class="bi bi-play-fill"></i> 启动</button>
         </form>
+{% endif %}
         <form method="POST" action="{{ url_for('vm_action', node=node, vmid=vmid, action='shutdown') }}"
               class="d-inline {{ 'd-none' if (status.status == 'stopped' or status.lock) else '' }}"
               :class="{ 'd-none': isStopped || busy }">
@@ -56,16 +72,70 @@
             </button>
         </form>
 
-        <!-- Console (QEMU and LXC) -->
+{% if vm_type == 'lxc' %}
+        {# A container's VNC console is the same shell drawn as a bitmap, so the
+           xterm one is the default and VNC is the escape hatch behind it. #}
+        <div class="btn-group">
+            <a href="{{ url_for('vm_shell', node=node, vmid=vmid) }}"
+               class="btn-x pri {{ 'disabled' if (status.status != 'running' or status.lock) else '' }}"
+               :class="{ 'disabled': !isRunning || busy }"
+               :aria-disabled="!isRunning || busy"
+               :tabindex="(isRunning && !busy) ? null : '-1'"
+               :title="isRunning ? '' : 'Container must be running'"
+               style="text-decoration:none">
+                <i class="bi bi-terminal"></i> Console
+            </a>
+            <button type="button"
+                    class="btn-x pri dropdown-toggle dropdown-toggle-split"
+                    data-bs-toggle="dropdown" aria-expanded="false"
+                    :class="{ 'disabled': !isRunning || busy }"
+                    :aria-disabled="!isRunning || busy"
+                    aria-label="More console options"></button>
+            <ul class="dropdown-menu dropdown-menu-end">
+                <li>
+                    <a class="dropdown-item d-flex align-items-center gap-2"
+                       href="{{ url_for('vm_console', node=node, vmid=vmid) }}">
+                        <i class="bi bi-display"></i>
+                        <span>
+                            Graphical console (VNC)
+                            <small class="d-block text-muted-2">Use if the terminal will not connect.</small>
+                        </span>
+                    </a>
+                </li>
+            </ul>
+        </div>
+{% else %}
+        {# For a VM the two are not substitutes: VNC is the framebuffer (BIOS,
+           bootloader, installer), the shell is the serial console and needs a
+           serial port plus a getty in the guest. #}
         <a href="{{ url_for('vm_console', node=node, vmid=vmid) }}"
            class="btn-x pri {{ 'disabled' if (status.status != 'running' or status.lock) else '' }}"
            :class="{ 'disabled': !isRunning || busy }"
            :aria-disabled="!isRunning || busy"
            :tabindex="(isRunning && !busy) ? null : '-1'"
-           :title="isRunning ? '' : '{{ '虚拟机' if vm_type == 'qemu' else '容器' }}必须处于运行中'"
+           :title="isRunning ? '' : '虚拟机必须处于运行中'"
            style="text-decoration:none">
-            <i class="bi bi-terminal"></i> 控制台
+            <i class="bi bi-display"></i> 控制台
         </a>
+
+        {% set has_serial = config.serial0 or config.serial1 or config.serial2 or config.serial3 %}
+        {% if has_serial %}
+        <a href="{{ url_for('vm_shell', node=node, vmid=vmid) }}"
+           class="btn-x {{ 'disabled' if (status.status != 'running' or status.lock) else '' }}"
+           :class="{ 'disabled': !isRunning || busy }"
+           :aria-disabled="!isRunning || busy"
+           :tabindex="(isRunning && !busy) ? null : '-1'"
+           :title="isRunning ? '' : '虚拟机必须处于运行中'"
+           style="text-decoration:none">
+            <i class="bi bi-terminal-split"></i> 串口控制台
+        </a>
+        {% else %}
+        <span class="btn-x disabled" aria-disabled="true" tabindex="-1"
+              title="此虚拟机没有串口。要使用串口控制台，请添加串口（例如 serial0: socket），并在虚拟机内配置 getty。">
+            <i class="bi bi-terminal-split"></i> 串口控制台
+        </span>
+        {% endif %}
+{% endif %}
 
         <!-- Adjust Resources -->
         <button type="button" class="btn-x" data-bs-toggle="modal" data-bs-target="#editResourcesModal">
@@ -77,6 +147,13 @@
                 data-bs-toggle="modal" data-bs-target="#migrateModal"
                 {% if migration_info %}disabled title="迁移正在进行中"{% endif %}>
             <i class="bi bi-arrows-move"></i> 迁移
+        </button>
+
+        <!-- Backup -->
+        <button type="button" class="btn-x" @click="openDialog()"
+                :disabled="backupBusy || backupLoading || backupStorages.length === 0"
+                :title="backupStorages.length === 0 ? 'No active backup storage' : 'Back up now'">
+            <i class="bi" :class="backupBusy ? 'bi-hourglass-split' : 'bi-lightning-charge'"></i> Backup
         </button>
 
         <!-- Edit & Delete -->
@@ -131,12 +208,19 @@
         <div class="v" style="font-size:15px" x-text="memText"></div>
         <div class="ubar mt-2"><i :class="memPct > 80 ? 'crit' : memPct > 60 ? 'hot' : 'okc'" :style="'width:' + memPct + '%'"></i></div>
     </div>
+    <div class="hero-stat">
+        <div class="k">Backup</div>
+        <div class="v" style="font-size:15px"
+             :style="!backupLoading && !backupError && backupCount === 0 ? 'color:var(--warn)' : ''"
+             x-text="backupLoading ? '…' : (backupCount ? fmtAgo(backupLatest) : 'Never')"></div>
+        <div class="text-faint" style="font-size:11px;margin-top:3px" x-text="backupSummary"></div>
+    </div>
     {% if guest_disk_info %}
         {% for disk in guest_disk_info %}
             {% if disk.mountpoint == '/' %}
     <div class="hero-stat">
         <div class="k">磁盘</div>
-        <div class="v" style="font-size:15px">{{ "%.0f"|format(disk.used_gb) }} / {{ "%.0f"|format(disk.total_gb) }}GB</div>
+        <div class="v" style="font-size:15px">{{ "%.1f"|format(disk.used_gb) }} / {{ "%.1f"|format(disk.total_gb) }}GB</div>
         <div class="ubar mt-2"><i class="{{ 'crit' if disk.used_percent > 80 else 'hot' if disk.used_percent > 60 else 'okc' }}" style="width:{{ disk.used_percent }}%"></i></div>
     </div>
             {% endif %}
@@ -144,6 +228,52 @@
     {% endif %}
 </div>
 </div><!-- /vmStatus wrapper -->
+
+    <div class="modal fade" tabindex="-1" x-ref="backupModal">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title"><i class="bi bi-lightning-charge"></i> Back up {{ vmid }}</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="field">
+                    <label>Target storage</label>
+                    <select class="inp" x-model="backupForm.storage">
+                        <template x-for="s in backupStorages" :key="s.storage">
+                            <option :value="s.storage" x-text="s.storage + ' (' + (s.type || '').toUpperCase() + ')'"></option>
+                        </template>
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Mode</label>
+                    <select class="inp" x-model="backupForm.mode">
+                        <option value="snapshot">Snapshot (no downtime)</option>
+                        <option value="suspend">Suspend</option>
+                        <option value="stop">Stop</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label>Compression</label>
+                    <select class="inp" x-model="backupForm.compress">
+                        <option value="zstd">ZSTD (fast, recommended)</option>
+                        <option value="lzo">LZO</option>
+                        <option value="gzip">GZIP</option>
+                        <option value="0">None</option>
+                    </select>
+                    <div class="hint">Proxmox Backup Server targets ignore this and use their own format.</div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn-x primary" @click="submit()" :disabled="!backupForm.storage">
+                    <i class="bi bi-lightning-charge"></i> Start backup
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+</div><!-- /vmBackups wrapper -->
 
 <!-- Performance Metrics Charts -->
 <div class="card-x mb-3" x-data="vmMetrics('{{ node }}', '{{ vmid }}')">
@@ -211,6 +341,29 @@
                         <p class="mb-0">客户机代理不可用或无磁盘信息</p>
                     </div>
                     {% endif %}
+                </div>
+            </div>
+            {% endif %}
+
+            {% if guest_network_info %}
+            <!-- Guest IP Addresses Card -->
+            <div class="card-x">
+                <div class="cx-head"><i class="bi bi-ethernet" style="color:var(--accent)"></i><span class="cx-title">Guest IP Addresses</span></div>
+                <div class="cx-body" style="max-height:300px;overflow-y:auto">
+                    {% for iface in guest_network_info %}
+                    <div>
+                        <div class="d-flex justify-content-between" style="font-size:12.5px">
+                            <span class="mono">{{ iface.name }}</span>
+                            <span class="text-faint mono" style="font-size:11px">{{ iface.mac }}</span>
+                        </div>
+                        {% for ip in iface.addresses %}
+                        <div class="mono mt-1" style="font-size:12.5px">
+                            <span style="user-select:all">{{ ip.address }}</span><span class="text-faint">{% if ip.prefix is not none %}/{{ ip.prefix }}{% endif %}</span>
+                        </div>
+                        {% endfor %}
+                        {% if not loop.last %}<div class="divider my-3"></div>{% endif %}
+                    </div>
+                    {% endfor %}
                 </div>
             </div>
             {% endif %}
@@ -467,6 +620,157 @@
         </div>
     </div>
 </div>
+
+<!-- Snapshots -->
+<div class="card-x mt-3" x-data="vmSnapshots('{{ node }}', '{{ vmid }}', '{{ vm_type }}')" x-cloak>
+    <div class="cx-head">
+        <i class="bi bi-camera" style="color:var(--accent)"></i><span class="cx-title">Snapshots</span>
+        <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="Refresh Snapshots">
+            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
+        </button>
+        <button class="btn-x sm primary" @click="openCreate()" :disabled="busy">
+            <i class="bi bi-plus-lg"></i> Take Snapshot
+        </button>
+    </div>
+    <div class="cx-body tight">
+        <template x-if="loading && snapshots.length === 0">
+            <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading snapshots…</div>
+        </template>
+        <template x-if="error">
+            <div class="text-danger p-4"><i class="bi bi-exclamation-triangle"></i> <span x-text="error"></span></div>
+        </template>
+        <template x-if="!loading && !error && snapshots.length === 0">
+            <div class="empty-hint"><i class="bi bi-camera"></i><p class="mb-0">No snapshots yet</p></div>
+        </template>
+        <div style="overflow-x:auto" x-show="snapshots.length > 0">
+            <table class="tbl">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Description</th>
+                        <th>Created</th>
+                        <th>Parent</th>
+                        <th style="text-align:right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template x-for="s in snapshots" :key="s.name">
+                        <tr>
+                            <td>
+                                <span class="nm mono" x-text="s.name"></span>
+                                <template x-if="s.vmstate">
+                                    <span class="tag ms-1" title="Includes guest RAM">RAM</span>
+                                </template>
+                            </td>
+                            <td class="text-faint" style="font-size:12px" x-text="s.description || '—'"></td>
+                            <td class="text-faint mono" style="font-size:11.5px" x-text="fmtDate(s.snaptime)"></td>
+                            <td class="text-faint mono" style="font-size:11.5px" x-text="s.parent || '—'"></td>
+                            <td style="text-align:right;white-space:nowrap">
+                                <button class="btn-x sm" @click="ask('rollback', s)" :disabled="busy" title="Roll back to this snapshot">
+                                    <i class="bi bi-arrow-counterclockwise"></i> Rollback
+                                </button>
+                                <button class="btn-x sm danger" @click="ask('delete', s)" :disabled="busy" title="Delete this snapshot">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    </template>
+                    <template x-if="current">
+                        <tr>
+                            <td class="mono text-faint">NOW</td>
+                            <td class="text-faint" style="font-size:12px">Current running state</td>
+                            <td class="text-faint">—</td>
+                            <td class="text-faint mono" style="font-size:11.5px" x-text="current.parent || '—'"></td>
+                            <td></td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Create Snapshot Modal -->
+    <div class="modal fade" tabindex="-1" x-ref="createModal">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-camera"></i> Take snapshot of {{ vmid }}</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="field">
+                        <label>Name</label>
+                        <input type="text" class="inp" x-model="createForm.name" maxlength="40"
+                               :class="nameError && 'is-invalid'" placeholder="before-upgrade">
+                        <div class="hint" x-show="nameError" x-text="nameError" style="color:var(--danger)"></div>
+                        <div class="hint" x-show="!nameError">2-40 characters, starting with a letter.</div>
+                    </div>
+                    <div class="field">
+                        <label>Description <span class="text-faint">(optional)</span></label>
+                        <textarea class="inp" rows="2" x-model="createForm.description"></textarea>
+                    </div>
+                    {% if vm_type == 'qemu' %}
+                    <div class="field">
+                        <label class="d-flex align-items-center gap-2" style="cursor:pointer">
+                            <input type="checkbox" x-model="createForm.vmstate"> Include RAM (vmstate)
+                        </label>
+                        <div class="hint">Saves the guest's memory so the rollback resumes exactly where it left off. Takes longer and uses extra storage.</div>
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x primary" @click="submitCreate()" :disabled="!canCreate">
+                        <i class="bi bi-camera"></i> Take snapshot
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Rollback / Delete confirmation -->
+    <div class="modal fade" tabindex="-1" x-ref="confirmModal">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title text-danger"><i class="bi bi-exclamation-triangle"></i> <span x-text="confirmTitle"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <template x-if="pending.action === 'rollback'">
+                        <div>
+                            <p>Roll {{ 'container' if vm_type == 'lxc' else 'VM' }} {{ vmid }} back to snapshot
+                               <strong class="mono" x-text="pending.name"></strong>?</p>
+                            <p class="text-faint" style="font-size:12.5px">
+                                Every change made since that snapshot is discarded, and the guest is stopped for the rollback.
+                            </p>
+                            <label class="d-flex align-items-center gap-2" style="cursor:pointer">
+                                <input type="checkbox" x-model="pending.start"> Start afterwards
+                            </label>
+                        </div>
+                    </template>
+                    <template x-if="pending.action === 'delete'">
+                        <div>
+                            <p>Permanently delete snapshot <strong class="mono" x-text="pending.name"></strong>
+                               of {{ 'container' if vm_type == 'lxc' else 'VM' }} {{ vmid }}?</p>
+                            <p class="text-faint" style="font-size:12.5px">This cannot be undone.</p>
+                        </div>
+                    </template>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x primary" style="background:var(--danger);border-color:var(--danger)"
+                            @click="runPending()" :disabled="busy">
+                        <span x-text="pending.action === 'rollback' ? 'Roll back' : 'Delete'"></span>
+                        <span class="mono" x-text="pending.name"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% with fw_scope = 'guest' %}{% include "_firewall_card.html" %}{% endwith %}
 
 <!-- Migration Modal -->
 <div class="modal fade" id="migrateModal" tabindex="-1" x-data="migrateStorages('{{ node }}', '{{ vmid }}', '{{ vm_type }}')">
@@ -726,6 +1030,8 @@
 {% block scripts %}
 <script type="module">
 import * as ProxUtils from "{{ url_for('static', filename='js/utils.js') }}";
+import { vmSnapshots } from "{{ url_for('static', filename='js/snapshots.js') }}";
+import { firewallPanel } from "{{ url_for('static', filename='js/firewall.js') }}";
 window.ProxUtils = ProxUtils;
 
 const ALLOWED_STATUS = new Set(['primary','secondary','success','danger','warning','info','dark']);
@@ -748,6 +1054,71 @@ function vmTasks(node, vmid) {
       this._poller = ProxUtils.createAdaptivePoller(() => this.load(), 30000);
     },
     destroy() { this._poller?.destroy(); },
+  };
+}
+
+function vmBackups(node, vmid) {
+  return {
+    backupByStorage: [], backupStorages: [], backupCount: 0, backupLatest: 0,
+    backupLoading: true, backupError: '', backupBusy: false, _backupModal: null,
+    backupForm: { storage: '', mode: 'snapshot', compress: 'zstd' },
+    fmtBytes: ProxUtils.formatBytes,
+    fmtDate: ProxUtils.formatDateTime,
+    fmtAgo(ts) {
+      if (!ts) return 'never';
+      const mins = Math.floor((Date.now() / 1000 - ts) / 60);
+      if (mins < 60) return `${Math.max(mins, 0)}m ago`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours}h ago`;
+      return `${Math.floor(hours / 24)}d ago`;
+    },
+    /** Second line of the hero tile: where the backups are, or why there are none. */
+    get backupSummary() {
+      if (this.backupLoading) return 'checking storage…';
+      if (this.backupError) return this.backupError;
+      if (!this.backupCount) return 'no backups stored';
+      return `${this.backupCount} on ${this.backupByStorage.map(r => r.storage).join(', ')}`;
+    },
+    async loadBackups() {
+      this.backupLoading = true; this.backupError = '';
+      try {
+        const r = await ProxUtils.apiJson(`/api/backups/guest/${vmid}`);
+        this.backupByStorage = r.by_storage || [];
+        this.backupStorages = r.storages || [];
+        this.backupCount = r.count || 0;
+        this.backupLatest = r.latest || 0;
+      } catch (e) {
+        this.backupError = 'storage unreadable';
+      } finally {
+        this.backupLoading = false;
+      }
+    },
+    openDialog() {
+      this.backupForm = {
+        storage: this.backupStorages.length ? this.backupStorages[0].storage : '',
+        mode: 'snapshot',
+        compress: 'zstd',
+      };
+      this._backupModal = this._backupModal || new bootstrap.Modal(this.$refs.backupModal);
+      this._backupModal.show();
+    },
+    async submit() {
+      this._backupModal.hide();
+      this.backupBusy = true;
+      try {
+        const r = await ProxUtils.apiJson(`/api/backups/guest/${vmid}/run`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.backupForm),
+        });
+        ProxUtils.notify(r.message + ' Progress is shown under Recent Tasks.', 'success');
+      } catch (e) {
+        ProxUtils.notify('Backup failed to start: ' + e.message, 'error');
+      } finally {
+        this.backupBusy = false;
+      }
+    },
+    init() { this.loadBackups(); },
   };
 }
 
@@ -1080,11 +1451,14 @@ function quickEditResources(node, vmid, vmType, initialCores, initialSockets, in
 
 function register() {
   window.Alpine.data('vmTasks', vmTasks);
+  window.Alpine.data('vmBackups', vmBackups);
   window.Alpine.data('vmMetrics', vmMetrics);
   window.Alpine.data('vmDelete', vmDelete);
   window.Alpine.data('vmStatus', vmStatus);
   window.Alpine.data('quickEditResources', quickEditResources);
   window.Alpine.data('migrateStorages', migrateStorages);
+  window.Alpine.data('vmSnapshots', vmSnapshots);
+  window.Alpine.data('firewallPanel', firewallPanel);
   {% if vm_type == 'lxc' %}
   window.Alpine.data('lxcSummary', lxcSummary);
   {% endif %}

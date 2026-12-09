@@ -1,4 +1,6 @@
 import base64
+import hashlib
+import io
 import json
 import math
 import os
@@ -291,6 +293,12 @@ vnc_sessions = {}  # session_id -> {ticket, port, node, vmid, created_at, proxmo
 vnc_sessions_lock = threading.Lock()
 VNC_SESSION_TIMEOUT = 300  # 5 minutes
 
+# Terminal (termproxy) sessions. The browser only ever sees the session id —
+# the PVE tickets stay here and are used by the websocket proxy.
+shell_sessions = {}
+shell_sessions_lock = threading.Lock()
+SHELL_SESSION_TIMEOUT = 60  # single-use, redeemed immediately by the websocket
+
 lxc_config_backups = (
     {}
 )  # "node:vmid" -> {"config": {...}, "timestamp": "...", "features": "..."}
@@ -321,8 +329,8 @@ class JobQueue:
         self.jobs = {}  # job_id -> job_info
         self.lock = threading.Lock()
 
-    def create_job(self, job_type, description, params):
-        """Create a new job and return its ID"""
+    def _new_job(self, job_type, description, params):
+        """Build a job record. Caller is responsible for holding ``self.lock``."""
         job_id = str(uuid.uuid4())[:8]
         job = {
             "id": job_id,
@@ -333,15 +341,39 @@ class JobQueue:
             "progress": 0,
             "current_step": "",
             "steps": [],
+            "upids": [],  # native Proxmox tasks this job started: {"node", "upid"}
             "result": None,
             "error": None,
             "created_at": datetime.now().isoformat(),
             "started_at": None,
             "completed_at": None,
         }
+        return job_id, job
+
+    def create_job(self, job_type, description, params):
+        """Create a new job and return its ID."""
         with self.lock:
+            job_id, job = self._new_job(job_type, description, params)
             self.jobs[job_id] = job
         return job_id
+
+    def create_unique_job(self, job_type, description, params):
+        """Create a job unless an active job with the same type and params exists.
+
+        The lookup and insert share one lock so callers cannot start competing
+        destructive operations from simultaneous requests.
+        """
+        with self.lock:
+            for job in self.jobs.values():
+                if (
+                    job["type"] == job_type
+                    and job["params"] == params
+                    and job["status"] in {"queued", "running"}
+                ):
+                    return job["id"], False
+            job_id, job = self._new_job(job_type, description, params)
+            self.jobs[job_id] = job
+            return job_id, True
 
     def get_job(self, job_id):
         """Get job info by ID"""
@@ -368,6 +400,13 @@ class JobQueue:
                 timestamp = datetime.now().strftime("%H:%M:%S")
                 self.jobs[job_id]["steps"].append(f"[{timestamp}] {step_msg}")
                 self.jobs[job_id]["current_step"] = step_msg
+
+    def add_upid(self, job_id, node, upid):
+        """Link a native Proxmox task to the job so the activity feed nests it."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is not None and all(u["upid"] != upid for u in job["upids"]):
+                job["upids"].append({"node": node, "upid": upid})
 
     def set_running(self, job_id):
         """Mark job as running"""
@@ -582,6 +621,45 @@ def load_cloud_images():
 
 CLOUD_IMAGES = load_cloud_images()
 
+VM_BIOS_TYPES = ("seabios", "ovmf")
+
+
+def cloud_image_firmware(image_info):
+    """Firmware types a cloud image can boot with; images without a "firmware"
+    key are hybrid (BIOS boot partition + ESP)."""
+    return image_info.get("firmware") or list(VM_BIOS_TYPES)
+
+
+def efidisk_spec(storage, secure_boot):
+    # efitype=4m is required for Secure Boot; pre-enrolled keys turn it on.
+    return f"{storage}:1,efitype=4m,pre-enrolled-keys={1 if secure_boot else 0}"
+
+
+VM_MACHINE_TYPES = ("i440fx", "q35")
+
+# OVMF on i440fx runs without SMM, so PVE loads the non-Secure-Boot OVMF
+# build, and some guests (Ubuntu 26.04) never detect the IDE cloud-init CD.
+OVMF_MACHINE = "q35"
+
+
+def split_machine(machine):
+    """Split a PVE machine string ("pc-q35-9.2+pve0,viommu=intel") into the
+    machine type and its remaining key=value options."""
+    mtype, opts = "", []
+    for part in filter(None, str(machine or "").split(",")):
+        if part.startswith("type="):
+            mtype = part[len("type=") :]
+        elif "=" not in part:
+            mtype = part
+        else:
+            opts.append(part)
+    return mtype, opts
+
+
+def machine_family(machine):
+    return "q35" if "q35" in split_machine(machine)[0] else "i440fx"
+
+
 LXC_PROFILES_DEFAULT_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "lxc_profiles.json"
 )
@@ -670,7 +748,9 @@ def init_all_clusters():
 
 def init_proxmox_connections(cluster_id=None):
     """Initialize connections to Proxmox nodes for specified cluster"""
-    global cluster_nodes, proxmox_nodes, current_cluster_id, connection_metadata
+    # Only current_cluster_id is rebound; the three collections are mutated in
+    # place so imported references stay valid.
+    global current_cluster_id
 
     if cluster_id:
         current_cluster_id = cluster_id
@@ -679,10 +759,13 @@ def init_proxmox_connections(cluster_id=None):
         print("No valid cluster selected")
         return False
 
-    # Clear existing connections
-    proxmox_nodes = {}
-    cluster_nodes = []
-    connection_metadata = {}
+    # Cleared in place, not rebound: `from app import proxmox_nodes` elsewhere
+    # (and in the tests) would otherwise keep pointing at the orphaned dict and
+    # silently read stale connection state after a cluster switch.
+    proxmox_nodes.clear()
+    cluster_nodes.clear()
+    connection_metadata.clear()
+    node_cluster_ips.clear()
 
     cluster_config = all_clusters[current_cluster_id]
     discovered_nodes = set()
@@ -750,11 +833,52 @@ def init_proxmox_connections(cluster_id=None):
         f"Discovered {len(cluster_nodes)} cluster nodes: {[n['name'] for n in cluster_nodes]}"
     )
     print(f"Active connections to {len(proxmox_nodes)} nodes")
+
+    # Learn the other nodes' own addresses now, while something is reachable --
+    # they are the failover targets once the entry host stops answering.
+    for connection in proxmox_nodes.values():
+        _refresh_node_cluster_ips(connection)
+        if node_cluster_ips:
+            break
+
     return len(proxmox_nodes) > 0
+
+
+# Transport failures, i.e. the node is down, rebooting or unroutable. These
+# must be told apart from auth failures: proxmoxer re-authenticates against
+# /api2/json/access/ticket, so an unreachable node raises a connection error
+# whose text contains that URL -- and therefore the word "ticket". Classifying
+# that as an auth error sends it to a renewal against the same dead host
+# instead of failing over to a live one.
+_CONNECTION_ERROR_INDICATORS = (
+    "max retries exceeded",
+    "connection refused",
+    "connecttimeout",
+    "readtimeout",
+    "read timed out",
+    "timed out",
+    "newconnectionerror",
+    "connection aborted",
+    "connection reset",
+    "network is unreachable",
+    "no route to host",
+    "name or service not known",
+    "temporary failure in name resolution",
+)
+
+
+def is_connection_error(error):
+    """True if the node could not be reached at all."""
+    error_str = str(error).lower()
+    return any(i in error_str for i in _CONNECTION_ERROR_INDICATORS)
 
 
 def is_authentication_error(error):
     """Check if an error is related to authentication/authorization"""
+    # A node we cannot reach has not rejected our credentials.
+    if is_connection_error(error):
+        return False
+
     error_str = str(error).lower()
     auth_indicators = [
         "couldn't authenticate",
@@ -811,6 +935,151 @@ def renew_proxmox_connection(node_name):
         return None
 
 
+# Cluster addresses discovered at init, used to reach a sibling node when the
+# host we normally go through stops answering. Every node in a cluster is
+# usually reached through one entry point, so losing it costs us every node.
+node_cluster_ips = {}
+
+_failover_lock = threading.Lock()
+# -inf, not 0.0: time.monotonic() counts from boot, so on a host up for less
+# than FAILOVER_RETRY_SECONDS a 0.0 start would throttle the first failover.
+_last_failover_attempt = float("-inf")
+
+# How long to wait before trying to fail over again after a failed sweep, so a
+# fully unreachable cluster costs one probe round per window instead of one per
+# request. Probes use a short timeout: a rebooting node usually hangs rather
+# than refusing, and the default 30s would stall the request that triggered it.
+FAILOVER_RETRY_SECONDS = 30
+FAILOVER_PROBE_TIMEOUT = 5
+
+
+def _refresh_node_cluster_ips(proxmox):
+    """Record each node's cluster address, for failover. Best effort."""
+    try:
+        for entry in proxmox.cluster.status.get() or []:
+            if entry.get("type") == "node" and entry.get("name") and entry.get("ip"):
+                node_cluster_ips[entry["name"]] = entry["ip"]
+    except Exception:
+        # A standalone node has no cluster status, and a malformed reply must
+        # not take down connection setup -- failover just has fewer targets.
+        return
+
+
+def _failover_candidates(failed_host):
+    """Connection configs worth trying when failed_host stops answering."""
+    seen = {failed_host} if failed_host else set()
+    candidates = []
+
+    cluster_config = all_clusters.get(current_cluster_id) or {}
+    for node_config in cluster_config.get("nodes", []):
+        host = node_config.get("host")
+        if host and host not in seen:
+            seen.add(host)
+            candidates.append(dict(node_config))
+
+    # PVE authentication is cluster-wide, so the credentials we already hold
+    # work against any other node's address just as well.
+    template = next(
+        (m for m in connection_metadata.values() if m.get("host") == failed_host),
+        None,
+    ) or next(iter(connection_metadata.values()), None)
+    if template:
+        for ip in node_cluster_ips.values():
+            if ip and ip not in seen:
+                seen.add(ip)
+                candidate = dict(template)
+                candidate["host"] = ip
+                candidates.append(candidate)
+    return candidates
+
+
+def _remap_connection(old_conn, new_conn, metadata=None):
+    """Point every node that used old_conn at new_conn."""
+    moved = [n for n, c in proxmox_nodes.items() if c is old_conn]
+    for name in moved:
+        proxmox_nodes[name] = new_conn
+        if metadata is not None:
+            connection_metadata[name] = metadata
+    for node_info in cluster_nodes:
+        if node_info.get("connection") is old_conn:
+            node_info["connection"] = new_conn
+    return moved
+
+
+def _failover_from(failed_conn, failed_host):
+    """Route around a node that stopped answering. Returns a live connection.
+
+    Only connectivity failures land here; an auth failure is handled by
+    renew_proxmox_connection against the same host.
+    """
+    global _last_failover_attempt
+
+    with _failover_lock:
+        if proxmox_nodes.get(_any_name_for(failed_conn)) is not failed_conn:
+            # Another request already failed this connection over.
+            replacement = _any_live_connection(exclude=failed_conn)
+            if replacement:
+                return replacement
+
+        now = time.monotonic()
+        if now - _last_failover_attempt < FAILOVER_RETRY_SECONDS:
+            return None
+        _last_failover_attempt = now
+
+        # A connection to a different host may already be in the pool.
+        for conn in list(proxmox_nodes.values()):
+            if conn is failed_conn:
+                continue
+            try:
+                conn.version.get()
+            except Exception:
+                continue
+            moved = _remap_connection(failed_conn, conn)
+            print(f"Connection failover: moved {len(moved)} node(s) to a live peer")
+            _last_failover_attempt = float("-inf")
+            return conn
+
+        for candidate in _failover_candidates(failed_host):
+            host = candidate.get("host")
+            try:
+                conn = create_proxmox_connection(
+                    candidate, timeout=FAILOVER_PROBE_TIMEOUT
+                )
+                version = conn.version.get()
+            except Exception:
+                continue
+            metadata = dict(candidate)
+            metadata["last_authenticated"] = datetime.now()
+            metadata["pve_version"] = (version or {}).get("version", "")
+            moved = _remap_connection(failed_conn, conn, metadata)
+            print(
+                f"Connection failover: {failed_host or 'previous host'} is not "
+                f"answering, moved {len(moved)} node(s) to {host}"
+            )
+            _refresh_node_cluster_ips(conn)
+            _last_failover_attempt = float("-inf")
+            return conn
+
+    print(f"Connection failover: no reachable node found for {failed_host}")
+    return None
+
+
+def _any_name_for(conn):
+    return next((n for n, c in proxmox_nodes.items() if c is conn), None)
+
+
+def _any_live_connection(exclude=None):
+    for conn in proxmox_nodes.values():
+        if conn is exclude:
+            continue
+        try:
+            conn.version.get()
+            return conn
+        except Exception:
+            continue
+    return None
+
+
 def get_proxmox_connection(node_name, auto_renew=True):
     """Get a Proxmox connection with automatic renewal on auth errors"""
     connection = get_proxmox_for_node(node_name)
@@ -834,11 +1103,25 @@ def get_proxmox_connection(node_name, auto_renew=True):
             renewed_connection = renew_proxmox_connection(node_name)
             if renewed_connection:
                 return renewed_connection
-            else:
-                print(f"Failed to renew connection for {node_name}")
-                return None
+            print(f"Failed to renew connection for {node_name}")
+            # Renewal dials the same host. If that host is the one that died,
+            # a peer may still be able to serve this node.
+            failed_host = (connection_metadata.get(node_name) or {}).get("host", "")
+            replacement = _failover_from(connection, failed_host)
+            if replacement:
+                return replacement
+            return None
         else:
-            # Non-authentication error, return original connection
+            # Connectivity failure: the node is down or rebooting. The whole
+            # cluster is normally reached through one entry host, so this
+            # connection is dead for every node, not just this one -- try to
+            # route through a peer before giving the caller a dead handle.
+            failed_host = (connection_metadata.get(node_name) or {}).get("host", "")
+            replacement = _failover_from(connection, failed_host)
+            if replacement:
+                return replacement
+            # Nothing reachable; hand back the original so the caller surfaces
+            # the real transport error rather than a bare "node not found".
             return connection
 
 
@@ -1132,6 +1415,58 @@ def get_qemu_guest_disk_info(proxmox, node, vmid):
 
     except Exception as e:
         print(f"Error getting guest agent disk info: {e}")
+        return None
+
+
+# Docker's own bridges and container veth ends; br-<12 hex> is a compose network.
+GUEST_IGNORED_IFACE_RE = re.compile(
+    r"^(lo|docker\d*|docker_gwbridge|veth.*|br-[0-9a-f]{12})$"
+)
+
+
+def get_qemu_guest_network_info(proxmox, node, vmid):
+    """Get guest IP addresses from the QEMU guest agent.
+
+    Skips loopback and Docker interfaces and IPv6 link-local addresses, which
+    aren't useful for reaching the VM. Returns a list of
+    {name, mac, addresses: [{address, prefix, family}]}, or None on failure.
+    """
+    try:
+        result = (
+            proxmox.nodes(node).qemu(vmid).agent.get("network-get-interfaces") or {}
+        ).get("result")
+        if not isinstance(result, list):
+            return None
+        interfaces = []
+        for iface in result:
+            name = iface.get("name", "")
+            if GUEST_IGNORED_IFACE_RE.match(name):
+                continue
+            addresses = []
+            for ip in iface.get("ip-addresses") or []:
+                addr = ip.get("ip-address", "")
+                family = ip.get("ip-address-type", "")
+                if (
+                    not addr
+                    or addr.startswith("127.")
+                    or addr == "::1"
+                    or addr.lower().startswith("fe80:")
+                ):
+                    continue
+                addresses.append(
+                    {"address": addr, "prefix": ip.get("prefix"), "family": family}
+                )
+            if addresses:
+                interfaces.append(
+                    {
+                        "name": name,
+                        "mac": iface.get("hardware-address", ""),
+                        "addresses": addresses,
+                    }
+                )
+        return interfaces
+    except Exception as e:
+        print(f"Error getting guest agent network info: {e}")
         return None
 
 
@@ -1592,6 +1927,70 @@ def _next_key_index(config, prefix):
     while i in used:
         i += 1
     return i
+
+
+# Max index per PVE hardware bus (inclusive), from the /config API schema
+# descriptions ("n is 0 to 30" etc.) — see qemu/{vmid}/config PUT parameters.
+DISK_BUS_MAX_INDEX = {"scsi": 30, "virtio": 15, "ide": 3, "sata": 5}
+MP_MAX_INDEX = 255
+NET_MAX_INDEX = 31
+
+
+def _build_qemu_disk_value(
+    storage, size_gb, cache=None, discard=None, ssd=None, iothread=None, backup=None
+):
+    """Build a scsiN/virtioN/ideN/sataN value that allocates a new volume.
+
+    STORAGE_ID:SIZE_IN_GiB is the PVE syntax for allocating a fresh volume
+    (as opposed to referencing an existing vm-<id>-disk-N).
+    """
+    parts = [f"{storage}:{size_gb}"]
+    if cache:
+        parts.append(f"cache={cache}")
+    if discard:
+        parts.append("discard=on")
+    if ssd:
+        parts.append("ssd=1")
+    if iothread:
+        parts.append("iothread=1")
+    if backup is False:
+        parts.append("backup=0")
+    return ",".join(parts)
+
+
+def _build_lxc_mp_value(storage, size_gb, path, backup=None):
+    """Build an mpN value that allocates a new volume mounted at `path`."""
+    parts = [f"{storage}:{size_gb}", f"mp={path}"]
+    if backup is False:
+        parts.append("backup=0")
+    return ",".join(parts)
+
+
+def _build_qemu_net_value(model, bridge, vlan=None, firewall=None, mac=None, rate=None):
+    """Build a netN value for a QEMU guest (model is the format's default_key)."""
+    head = f"{model}={mac}" if mac else model
+    parts = [head, f"bridge={bridge}"]
+    if vlan:
+        parts.append(f"tag={vlan}")
+    if firewall:
+        parts.append("firewall=1")
+    if rate:
+        parts.append(f"rate={rate}")
+    return ",".join(parts)
+
+
+def _build_lxc_net_value(name, bridge, vlan=None, firewall=None, mac=None, rate=None):
+    """Build a netN value for an LXC container (name= is required, no model=)."""
+    parts = [f"name={name}", f"bridge={bridge}"]
+    if mac:
+        parts.append(f"hwaddr={mac}")
+    if vlan:
+        parts.append(f"tag={vlan}")
+    if firewall:
+        parts.append("firewall=1")
+    if rate:
+        parts.append(f"rate={rate}")
+    return ",".join(parts)
 
 
 def _proxmox_error_response(e):
@@ -2419,12 +2818,17 @@ def vm_detail(node, vmid):
         # Get guest agent disk information for QEMU VMs — only when the agent is
         # actually enabled, otherwise the agent call stalls the whole page load.
         guest_disk_info = None
+        guest_network_info = None
         if (
             vm_type == "qemu"
             and status.get("status") == "running"
             and is_agent_enabled(config)
         ):
             guest_disk_info = get_qemu_guest_disk_info(proxmox, node, vmid)
+            # A failed fsinfo usually means the agent isn't running in the guest;
+            # skip the second call so the page doesn't wait out another timeout.
+            if guest_disk_info is not None:
+                guest_network_info = get_qemu_guest_network_info(proxmox, node, vmid)
         elif vm_type == "lxc" and status.get("status") == "running":
             # Containers have no guest agent; the host reports rootfs usage
             # directly via status/current (same as 'pct df' rootfs row).
@@ -2476,6 +2880,7 @@ def vm_detail(node, vmid):
             available_nodes=available_nodes,
             migration_info=migration_info,
             guest_disk_info=guest_disk_info,
+            guest_network_info=guest_network_info,
         )
     except Exception as e:
         flash(f"Error getting VM details: {e}", "error")
@@ -2502,6 +2907,16 @@ def vm_edit(node, vmid):
             config = proxmox.nodes(node).lxc(vmid).config.get()
 
         ci_sshkeys = unquote(config.get("sshkeys", "")) if config.get("sshkeys") else ""
+        efi_default_storage = next(
+            (
+                str(config[k]).split(":", 1)[0]
+                for k in sorted(config)
+                if re.match(r"^(scsi|virtio|sata|ide)\d+$", k)
+                and ":" in str(config[k])
+                and "media=cdrom" not in str(config[k])
+            ),
+            "",
+        )
         return render_template(
             "vm_edit.html",
             node=node,
@@ -2509,6 +2924,8 @@ def vm_edit(node, vmid):
             config=config,
             vm_type=vm_type,
             ci_sshkeys=ci_sshkeys,
+            efi_default_storage=efi_default_storage,
+            machine_family=machine_family(config.get("machine")),
         )
     except Exception as e:
         flash(f"Error loading VM/Container configuration: {e}", "error")
@@ -2756,6 +3173,22 @@ def create_vm():
                 if request.form.get("agent") in ("1", "on", "true", "yes"):
                     params["agent"] = "1"
 
+                bios = request.form.get("bios", "seabios")
+                if bios not in VM_BIOS_TYPES:
+                    flash(f"Invalid BIOS type: {bios}", "error")
+                    return redirect(url_for("create_vm"))
+                if bios == "ovmf":
+                    params["bios"] = "ovmf"
+                    params["machine"] = OVMF_MACHINE
+                    if storage:
+                        secure_boot = request.form.get("secure_boot") in (
+                            "1",
+                            "on",
+                            "true",
+                            "yes",
+                        )
+                        params["efidisk0"] = efidisk_spec(storage, secure_boot)
+
                 # Create the VM
                 proxmox.nodes(node).qemu.create(**params)
                 # Update next-id if incremental VMID is enabled
@@ -2841,7 +3274,10 @@ def storages():
     # Sort storages alphabetically by storage name
     grouped_storages.sort(key=lambda x: x.get("storage", "").lower())
 
-    return render_template("storages.html", storages=grouped_storages)
+    node_names = sorted(n["name"] for n in cluster_nodes)
+    return render_template(
+        "storages.html", storages=grouped_storages, node_names=node_names
+    )
 
 
 def get_storages_fallback():
@@ -2945,28 +3381,728 @@ def group_shared_storages(all_storages):
     return grouped_storages
 
 
+# Types ProxUI can add/edit/remove. iscsi/iscsidirect/btrfs/esxi and ZFS-over-
+# iSCSI are left out: they need target/LUN or vendor setup with no safe defaults.
+_STORAGE_TYPES = (
+    "nfs",
+    "cifs",
+    "dir",
+    "pbs",
+    "zfspool",
+    "lvm",
+    "lvmthin",
+    "rbd",
+    "cephfs",
+)
+_STORAGE_CONTENT_CHOICES = ("images", "rootdir", "vztmpl", "iso", "backup", "snippets")
+_STORAGE_ID_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
+
+
+def _storage_params(data, stype, creating):
+    """Validate a storage form into API parameters. Raises ValueError.
+
+    PUT /storage/{id} has no 'export'/'share'/'path'/'type' parameters — the
+    backing location and type are fixed at creation, only metadata (content,
+    nodes, credentials, disable/shared) can be changed afterwards.
+    """
+    params = {}
+
+    content = data.get("content") or []
+    if isinstance(content, str):
+        content = [c.strip() for c in content.split(",") if c.strip()]
+    content = [c for c in content if c in _STORAGE_CONTENT_CHOICES]
+    if not content:
+        raise ValueError("Select at least one content type")
+    params["content"] = ",".join(content)
+
+    nodes = data.get("nodes")
+    if isinstance(nodes, list):
+        nodes = ",".join(n.strip() for n in nodes if n.strip())
+    else:
+        nodes = (nodes or "").strip()
+    if nodes:
+        params["nodes"] = nodes
+
+    params["disable"] = 1 if data.get("disable") else 0
+    params["shared"] = 1 if data.get("shared") else 0
+
+    if stype == "nfs":
+        if creating:
+            export = (data.get("export") or "").strip()
+            if not export:
+                raise ValueError("NFS export is required")
+            params["export"] = export
+        server = (data.get("server") or "").strip()
+        if creating and not server:
+            raise ValueError("NFS server is required")
+        if server:
+            params["server"] = server
+        options = (data.get("options") or "").strip()
+        if options:
+            params["options"] = options
+    elif stype == "cifs":
+        if creating:
+            share = (data.get("share") or "").strip()
+            if not share:
+                raise ValueError("CIFS share is required")
+            params["share"] = share
+        server = (data.get("server") or "").strip()
+        if creating and not server:
+            raise ValueError("CIFS server is required")
+        if server:
+            params["server"] = server
+        username = (data.get("username") or "").strip()
+        if username:
+            params["username"] = username
+        password = data.get("password") or ""
+        if password:
+            params["password"] = password
+        domain = (data.get("domain") or "").strip()
+        if domain:
+            params["domain"] = domain
+    elif stype == "dir":
+        if creating:
+            path = (data.get("path") or "").strip()
+            if not path:
+                raise ValueError("Path is required")
+            params["path"] = path
+        params["mkdir"] = 1 if data.get("mkdir") else 0
+        params["is_mountpoint"] = 1 if data.get("is_mountpoint") else 0
+    elif stype == "pbs":
+        if creating:
+            datastore = (data.get("datastore") or "").strip()
+            if not datastore:
+                raise ValueError("PBS datastore is required")
+            params["datastore"] = datastore
+        server = (data.get("server") or "").strip()
+        if creating and not server:
+            raise ValueError("PBS server is required")
+        if server:
+            params["server"] = server
+        for key in ("username", "fingerprint", "namespace"):
+            value = (data.get(key) or "").strip()
+            if value:
+                params[key] = value
+        password = data.get("password") or ""
+        if password:
+            params["password"] = password
+    elif stype == "zfspool":
+        # `pool` is accepted by PUT, but repointing a live storage at another
+        # pool orphans every volume on it, so it is only set at creation.
+        if creating:
+            pool = (data.get("pool") or "").strip()
+            if not pool:
+                raise ValueError("ZFS pool is required")
+            params["pool"] = pool
+        params["sparse"] = 1 if data.get("sparse") else 0
+        blocksize = (data.get("blocksize") or "").strip()
+        if blocksize:
+            params["blocksize"] = blocksize
+        mountpoint = (data.get("mountpoint") or "").strip()
+        if mountpoint:
+            params["mountpoint"] = mountpoint
+    elif stype in ("lvm", "lvmthin"):
+        if creating:
+            vgname = (data.get("vgname") or "").strip()
+            if not vgname:
+                raise ValueError("Volume group name is required")
+            params["vgname"] = vgname
+            if stype == "lvmthin":
+                thinpool = (data.get("thinpool") or "").strip()
+                if not thinpool:
+                    raise ValueError("Thin pool name is required")
+                params["thinpool"] = thinpool
+            else:
+                base = (data.get("base") or "").strip()
+                if base:
+                    params["base"] = base
+    elif stype == "rbd":
+        # An external Ceph cluster needs monhost/keyring; a hyperconverged one
+        # reads both from the node, so neither can be required here.
+        if creating:
+            pool = (data.get("pool") or "").strip()
+            if not pool:
+                raise ValueError("Ceph pool is required")
+            params["pool"] = pool
+        for key in ("monhost", "username", "namespace"):
+            value = (data.get(key) or "").strip()
+            if value:
+                params[key] = value
+        keyring = data.get("keyring") or ""
+        if keyring.strip():
+            params["keyring"] = keyring
+        params["krbd"] = 1 if data.get("krbd") else 0
+    elif stype == "cephfs":
+        for key in ("monhost", "username", "fs-name", "subdir"):
+            value = (data.get(key) or "").strip()
+            if value:
+                params[key] = value
+        keyring = data.get("keyring") or ""
+        if keyring.strip():
+            params["keyring"] = keyring
+
+    return params
+
+
+def _storage_error_response(e, *secrets):
+    """Like _proxmox_error_response, but keeps storage credentials out of the log.
+
+    ResourceException's message is built from the server's response body, not
+    the outgoing request, so a CIFS/PBS password or a Ceph keyring should never
+    appear here in practice -- this just makes sure a future PVE error that
+    echoes back a bad field can't leak one.
+    """
+    err = str(e)
+    secrets = [str(v) for v in secrets if v]
+    if secrets:
+        for secret in secrets:
+            err = err.replace(secret, "***")
+        print(f"Storage API error: {err}")
+    else:
+        traceback.print_exc()
+    if "403" in err or "Forbidden" in err:
+        return jsonify({"error": err}), 403
+    if "400" in err or "Bad Request" in err:
+        return jsonify({"error": err}), 400
+    if "404" in err or "Not Found" in err:
+        return jsonify({"error": err}), 404
+    return jsonify({"error": err}), 500
+
+
+@app.route("/api/storages", methods=["GET"])
+def api_storages():
+    """List cluster storage definitions. PVE never returns stored passwords."""
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        return jsonify(proxmox.storage.get())
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/storages/<storage_id>", methods=["GET"])
+def api_storage_get(storage_id):
+    """Read one storage's full config, for the edit form."""
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        return jsonify(proxmox.storage(storage_id).get())
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/storages", methods=["POST"])
+def api_storage_create():
+    """Create an nfs, cifs or dir storage definition (cluster-wide)."""
+    if DEMO_MODE:
+        return jsonify({"error": "Creating storage is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    data = request.get_json(silent=True) or {}
+    stype = (data.get("type") or "").strip()
+    if stype not in _STORAGE_TYPES:
+        return (
+            jsonify({"error": f"Type must be one of: {', '.join(_STORAGE_TYPES)}"}),
+            400,
+        )
+    storage_id = (data.get("storage") or "").strip()
+    if not storage_id or not _STORAGE_ID_RE.match(storage_id):
+        return (
+            jsonify(
+                {
+                    "error": "Storage ID is required and may only contain letters, "
+                    "digits, '_' or '-', starting with a letter"
+                }
+            ),
+            400,
+        )
+    try:
+        params = _storage_params(data, stype, creating=True)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        proxmox.storage.post(storage=storage_id, type=stype, **params)
+    except Exception as e:
+        return _storage_error_response(e, data.get("password"), data.get("keyring"))
+    return jsonify(
+        {
+            "success": True,
+            "message": f"Storage '{storage_id}' created.",
+            "storage": storage_id,
+        }
+    )
+
+
+@app.route("/api/storages/<storage_id>", methods=["PUT"])
+def api_storage_update(storage_id):
+    """Update an existing storage's content types, nodes, credentials, etc.
+
+    The storage ID and its type/location (export, share, path) are immutable
+    here -- PVE's own PUT endpoint has no parameters for them.
+    """
+    if DEMO_MODE:
+        return jsonify({"error": "Editing storage is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    data = request.get_json(silent=True) or {}
+    try:
+        current = proxmox.storage(storage_id).get()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    stype = current.get("type")
+    if stype not in _STORAGE_TYPES:
+        return (
+            jsonify({"error": f"Editing '{stype}' storage is not supported here"}),
+            400,
+        )
+    try:
+        params = _storage_params(data, stype, creating=False)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        proxmox.storage(storage_id).put(**params)
+    except Exception as e:
+        return _storage_error_response(e, data.get("password"), data.get("keyring"))
+    return jsonify({"success": True, "message": f"Storage '{storage_id}' updated."})
+
+
+@app.route("/api/storages/<storage_id>", methods=["DELETE"])
+def api_storage_delete(storage_id):
+    """Remove a storage definition. Does not touch the underlying data."""
+    if DEMO_MODE:
+        return jsonify({"error": "Deleting storage is disabled in demo mode"}), 403
+    data = request.get_json(silent=True) or {}
+    if (data.get("confirm") or "").strip() != storage_id:
+        return jsonify({"error": "Confirmation does not match the storage ID"}), 400
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        proxmox.storage(storage_id).delete()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify(
+        {
+            "success": True,
+            "message": f"Storage '{storage_id}' removed from the cluster. "
+            "The underlying data was not deleted.",
+        }
+    )
+
+
+@app.route("/api/storage-scan/nfs", methods=["POST"])
+def api_storage_scan_nfs():
+    """List NFS exports available on a server, via a node's scan endpoint."""
+    data = request.get_json(silent=True) or {}
+    node = data.get("node")
+    server = (data.get("server") or "").strip()
+    if not node or not server:
+        return jsonify({"error": "node and server are required"}), 400
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    try:
+        return jsonify(proxmox.nodes(node).scan.nfs.get(server=server))
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/storage-scan/cifs", methods=["POST"])
+def api_storage_scan_cifs():
+    """List CIFS shares available on a server, via a node's scan endpoint."""
+    data = request.get_json(silent=True) or {}
+    node = data.get("node")
+    server = (data.get("server") or "").strip()
+    if not node or not server:
+        return jsonify({"error": "node and server are required"}), 400
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    kwargs = {"server": server}
+    username = (data.get("username") or "").strip()
+    if username:
+        kwargs["username"] = username
+    password = data.get("password") or ""
+    if password:
+        kwargs["password"] = password
+    domain = (data.get("domain") or "").strip()
+    if domain:
+        kwargs["domain"] = domain
+    try:
+        return jsonify(proxmox.nodes(node).scan.cifs.get(**kwargs))
+    except Exception as e:
+        return _storage_error_response(e, password)
+
+
 @app.route("/networks")
 def networks():
-    """List all networks"""
-    all_networks = []
-    processed_networks = set()
+    """Show every node's network interfaces, grouped per node and editable."""
+    return render_template("networks.html", nodes=_collect_node_networks())
 
+
+@app.route("/api/networks")
+def api_networks():
+    """Re-read the per-node interface lists without a page reload."""
+    return jsonify({"nodes": _collect_node_networks()})
+
+
+# Interface edits are written to /etc/network/interfaces.new and only take
+# effect once applied. The API's interface listing carries no marker for that
+# (the GET envelope holds nothing but "data"), so ProxUI records which nodes it
+# has written to itself. That misses pending changes made outside ProxUI and is
+# lost on restart — the Apply/Revert buttons stay usable either way.
+network_pending = {}
+
+
+_NET_CREATE_TYPES = ("bridge", "bond", "vlan")
+
+# Form fields passed straight through to the API, with the value coercion each
+# one needs. Addresses travel as cidr/cidr6; the API splits them into
+# address/netmask itself.
+_NET_STR_FIELDS = (
+    "cidr",
+    "gateway",
+    "cidr6",
+    "gateway6",
+    "bridge_ports",
+    "bridge_vids",
+    "slaves",
+    "bond_mode",
+    "bond_xmit_hash_policy",
+    "bond-primary",
+    "vlan-raw-device",
+    "comments",
+)
+_NET_INT_FIELDS = ("mtu", "vlan-id")
+_NET_BOOL_FIELDS = ("autostart", "bridge_vlan_aware")
+
+# Stored keys worth clearing when the form leaves the matching field empty.
+_NET_CLEARABLE = (
+    "address",
+    "netmask",
+    "gateway",
+    "address6",
+    "netmask6",
+    "gateway6",
+    "bridge_ports",
+    "bridge_vids",
+    "slaves",
+    "bond-primary",
+    "bond_xmit_hash_policy",
+    "mtu",
+    "comments",
+)
+
+
+def _node_network_get(proxmox, node):
+    """Interface list plus Proxmox's own diff of the pending configuration.
+
+    PVE hangs the unified diff of /etc/network/interfaces against
+    interfaces.new off the GET envelope as "changes", next to "data", and
+    proxmoxer hands back only "data" (core.py: serializer.loads). Going through
+    the session directly is the only way to see it, so this reaches into
+    proxmoxer's private _store and falls back to the supported call if that
+    shape ever changes -- a diff we cannot read must not cost us the listing.
+    """
+    try:
+        store = proxmox._store
+        resp = store["session"].request(
+            "GET", "{}/nodes/{}/network".format(store["base_url"], node)
+        )
+        if resp.status_code == 200:
+            envelope = resp.json()
+            return envelope.get("data") or [], (envelope.get("changes") or "")
+    except Exception:
+        pass
+    return proxmox.nodes(node).network.get(), ""
+
+
+def _collect_node_networks():
+    """Interface list, pending-change state and management NIC for every node."""
+    nodes = []
+    cluster_ips = _node_cluster_ips()
+    for node_info in sorted(cluster_nodes, key=lambda n: n["name"]):
+        name = node_info["name"]
+        entry = {
+            "node": name,
+            "online": False,
+            "error": None,
+            "interfaces": [],
+            "pending": name in network_pending,
+            "pending_since": network_pending.get(name),
+            "changes": "",
+            "management": None,
+        }
+        proxmox = get_proxmox_connection(name, auto_renew=True)
+        if proxmox:
+            try:
+                interfaces, changes = _node_network_get(proxmox, name)
+                entry["online"] = True
+                entry["interfaces"] = sorted(
+                    interfaces,
+                    key=lambda i: (i.get("priority", 99), i.get("iface", "")),
+                )
+                entry["changes"] = changes
+                # PVE knows the real state, including edits made outside ProxUI
+                # and those surviving a restart; our own tracker is the fallback
+                # for the node whose diff we could not read.
+                if changes:
+                    entry["pending"] = True
+                entry["management"] = _management_iface(
+                    name, entry["interfaces"], cluster_ips.get(name)
+                )
+            except Exception as e:
+                entry["error"] = str(e)
+        nodes.append(entry)
+    return nodes
+
+
+def _node_cluster_ips():
+    """Each node's own cluster address, keyed by node name.
+
+    Every node in a cluster is usually reached through one entry point, so the
+    host from config.toml only ever identifies that one node's interface. PVE
+    knows the address each node joined the cluster on, which is what has to stay
+    up for the node to keep talking to its peers -- and to us.
+    """
     for node_info in cluster_nodes:
+        proxmox = get_proxmox_connection(node_info["name"], auto_renew=True)
+        if not proxmox:
+            continue
         try:
-            node_name = node_info["name"]
-            proxmox = node_info["connection"]
+            return {
+                e["name"]: e["ip"]
+                for e in proxmox.cluster.status.get()
+                if e.get("type") == "node" and e.get("name") and e.get("ip")
+            }
+        except Exception:
+            continue
+    return {}
 
-            networks = proxmox.nodes(node_name).network.get()
-            for network in networks:
-                network_key = f"{node_name}-{network['iface']}"
-                if network_key not in processed_networks:
-                    processed_networks.add(network_key)
-                    network["node"] = node_name
-                    all_networks.append(network)
-        except Exception as e:
-            print(f"Error getting networks from node {node_info['name']}: {e}")
 
-    return render_template("networks.html", networks=all_networks)
+def _management_iface(node, interfaces, cluster_ip=None):
+    """Name of the interface carrying the address this node is reached on.
+
+    Prefers the node's own cluster address, falling back to the host ProxUI
+    connects through. A hostname in config.toml is not resolved, so this returns
+    None rather than guessing, and the UI simply shows no management warning.
+    """
+    for host in (cluster_ip, (connection_metadata.get(node) or {}).get("host", "")):
+        if not host:
+            continue
+        for iface in interfaces:
+            if host in (iface.get("address"), iface.get("address6")):
+                return iface.get("iface")
+    return None
+
+
+def _network_params(data, creating):
+    """Validate an interface form into API parameters. Raises ValueError."""
+    params = {}
+    if creating:
+        iface = (data.get("iface") or "").strip()
+        if not iface:
+            raise ValueError("Interface name is required")
+        if len(iface) > 15 or not re.match(r"^[a-zA-Z][a-zA-Z0-9_.]*$", iface):
+            raise ValueError(
+                "Interface name must start with a letter, use only letters, "
+                "digits, '.' or '_', and be at most 15 characters"
+            )
+        params["iface"] = iface
+
+    iface_type = (data.get("type") or "").strip()
+    if creating and iface_type not in _NET_CREATE_TYPES:
+        raise ValueError(f"Type must be one of: {', '.join(_NET_CREATE_TYPES)}")
+    if not iface_type:
+        raise ValueError("Interface type is required")
+    params["type"] = iface_type
+
+    for key in _NET_STR_FIELDS:
+        value = str(data.get(key) or "").strip()
+        if value:
+            params[key] = value
+    for key in _NET_INT_FIELDS:
+        value = str(data.get(key) or "").strip()
+        if value:
+            try:
+                params[key] = int(value)
+            except ValueError:
+                raise ValueError(f"{key} must be a number")
+    for key in _NET_BOOL_FIELDS:
+        if data.get(key):
+            params[key] = 1
+
+    if iface_type == "bond" and not params.get("slaves"):
+        raise ValueError("A bond needs at least one slave interface")
+    if iface_type == "vlan" and not params.get("vlan-raw-device"):
+        raise ValueError("A VLAN interface needs a raw device")
+    return params
+
+
+def _network_stale_keys(current, params):
+    """Stored keys to clear because the form left the matching field empty."""
+    covered = set(params)
+    if "cidr" in params:
+        covered |= {"address", "netmask"}
+    if "cidr6" in params:
+        covered |= {"address6", "netmask6"}
+    if not params.get("autostart"):
+        covered.discard("autostart")
+    return [k for k in _NET_CLEARABLE if k in current and k not in covered]
+
+
+def _network_connection(node):
+    """Connection for a node, or (None, error response) when unreachable."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return None, (jsonify({"error": f"No connection to node {node}"}), 404)
+    return proxmox, None
+
+
+@app.route("/api/network/<node>", methods=["POST"])
+def api_network_create(node):
+    """Create a bridge, bond or VLAN interface (pending until applied)."""
+    if DEMO_MODE:
+        return jsonify({"error": "Creating interfaces is disabled in demo mode"}), 403
+    proxmox, err = _network_connection(node)
+    if err:
+        return err
+    try:
+        params = _network_params(request.get_json(silent=True) or {}, creating=True)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        proxmox.nodes(node).network.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    network_pending[node] = datetime.now().isoformat()
+    return jsonify(
+        {
+            "success": True,
+            "message": f"{params['iface']} created on {node}. "
+            "Apply the pending changes to activate it.",
+        }
+    )
+
+
+@app.route("/api/network/<node>/<iface>", methods=["PUT"])
+def api_network_update(node, iface):
+    """Update an interface's configuration (pending until applied)."""
+    if DEMO_MODE:
+        return jsonify({"error": "Editing interfaces is disabled in demo mode"}), 403
+    proxmox, err = _network_connection(node)
+    if err:
+        return err
+    try:
+        params = _network_params(request.get_json(silent=True) or {}, creating=False)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    try:
+        current = proxmox.nodes(node).network(iface).get()
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    stale = _network_stale_keys(current, params)
+    if stale:
+        params["delete"] = ",".join(stale)
+    try:
+        proxmox.nodes(node).network(iface).put(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    network_pending[node] = datetime.now().isoformat()
+    return jsonify(
+        {
+            "success": True,
+            "message": f"{iface} updated on {node}. "
+            "Apply the pending changes to activate them.",
+        }
+    )
+
+
+@app.route("/api/network/<node>/<iface>", methods=["DELETE"])
+def api_network_delete(node, iface):
+    """Delete an interface (pending until applied).
+
+    The interface carrying the address ProxUI reaches this node on is refused —
+    applying that change would cut the connection to the node.
+    """
+    if DEMO_MODE:
+        return jsonify({"error": "Deleting interfaces is disabled in demo mode"}), 403
+    proxmox, err = _network_connection(node)
+    if err:
+        return err
+    try:
+        interfaces = proxmox.nodes(node).network.get()
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    if _management_iface(node, interfaces, _node_cluster_ips().get(node)) == iface:
+        return (
+            jsonify(
+                {
+                    "error": f"{iface} carries the address ProxUI connects to "
+                    f"{node} on. Deleting it would cut off the node."
+                }
+            ),
+            400,
+        )
+    try:
+        proxmox.nodes(node).network(iface).delete()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    network_pending[node] = datetime.now().isoformat()
+    return jsonify(
+        {
+            "success": True,
+            "message": f"{iface} marked for deletion on {node}. "
+            "Apply the pending changes to remove it.",
+        }
+    )
+
+
+@app.route("/api/network/<node>/apply", methods=["POST"])
+def api_network_apply(node):
+    """Apply this node's pending interface changes (reloads networking)."""
+    if DEMO_MODE:
+        return jsonify({"error": "Applying changes is disabled in demo mode"}), 403
+    proxmox, err = _network_connection(node)
+    if err:
+        return err
+    try:
+        upid = proxmox.nodes(node).network.put()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    network_pending.pop(node, None)
+    return jsonify(
+        {
+            "success": True,
+            "upid": upid,
+            "message": f"Network configuration reloaded on {node}.",
+        }
+    )
+
+
+@app.route("/api/network/<node>/revert", methods=["POST"])
+def api_network_revert(node):
+    """Discard this node's pending interface changes."""
+    if DEMO_MODE:
+        return jsonify({"error": "Reverting changes is disabled in demo mode"}), 403
+    proxmox, err = _network_connection(node)
+    if err:
+        return err
+    try:
+        proxmox.nodes(node).network.delete()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    network_pending.pop(node, None)
+    return jsonify(
+        {"success": True, "message": f"Pending changes discarded on {node}."}
+    )
 
 
 @app.route("/isos-templates")
@@ -2994,8 +4130,20 @@ def cluster():
             node_name = node_info["name"]
             proxmox = node_info["connection"]
 
-            # Get node status
-            status = proxmox.nodes(node_name).status.get()
+            # Get node status. The cached connection is used directly so the
+            # healthy path costs no extra probe, but every node in a cluster is
+            # normally reached through one host: if that host is the one that
+            # died, this would report the whole cluster offline. Retry once
+            # through the failover path before believing that.
+            try:
+                status = proxmox.nodes(node_name).status.get()
+            except Exception as e:
+                if not is_connection_error(e):
+                    raise
+                proxmox = get_proxmox_connection(node_name, auto_renew=True)
+                if proxmox is None:
+                    raise
+                status = proxmox.nodes(node_name).status.get()
             status["host"] = node_name
             status["online"] = True
 
@@ -3018,6 +4166,297 @@ def cluster():
     cluster_info["nodes"].sort(key=lambda x: x["host"])
 
     return render_template("cluster.html", cluster=cluster_info)
+
+
+def _dedupe_apt_updates(raw):
+    """Collapse Proxmox's apt/update entries to one per package name.
+
+    A package can appear twice (e.g. offered by two Origins/repos for the same
+    candidate version) — apt itself and Proxmox's own Updates grid only ever
+    count/show it once, so do the same here rather than over-counting pending
+    updates.
+    """
+    seen = {}
+    for u in raw:
+        pkg = u.get("Package", "")
+        if pkg not in seen:
+            seen[pkg] = u
+    return sorted(seen.values(), key=lambda u: u.get("Package", ""))
+
+
+@app.route("/maintenance")
+def maintenance():
+    """Show pending package updates for every node in the current cluster"""
+    nodes_summary = []
+    for node_info in cluster_nodes:
+        name = node_info["name"]
+        proxmox = get_proxmox_connection(name, auto_renew=True)
+        entry = {"node": name, "online": False, "updates": [], "error": None}
+        entry.update(_get_node_reboot_status(name))
+        if proxmox:
+            try:
+                raw = proxmox.nodes(name).apt.update.get()
+                entry["online"] = True
+                entry["updates"] = _dedupe_apt_updates(raw)
+            except Exception as e:
+                entry["error"] = str(e)
+        nodes_summary.append(entry)
+
+    nodes_summary.sort(key=lambda x: x["node"])
+    return render_template("maintenance.html", nodes=nodes_summary)
+
+
+def _backup_storages(proxmox):
+    """Backup-capable storages that are currently usable, one entry per storage.
+
+    A shared storage is reachable from every node, so it is listed once with an
+    arbitrary owning node to query it through. Inactive storages are skipped —
+    Proxmox raises "storage X is disabled" on any content listing for those.
+    """
+    try:
+        node_names = sorted(
+            s["name"] for s in proxmox.cluster.status.get() if s.get("type") == "node"
+        )
+    except Exception:
+        node_names = sorted(n["name"] for n in cluster_nodes)
+
+    seen = set()
+    storages = []
+    for node in node_names:
+        node_proxmox = get_proxmox_connection(node, auto_renew=True) or proxmox
+        try:
+            node_storages = node_proxmox.nodes(node).storage.get()
+        except Exception:
+            continue
+        for s in node_storages:
+            if "backup" not in (s.get("content") or ""):
+                continue
+            if not s.get("active"):
+                continue
+            shared = bool(s.get("shared"))
+            key = s["storage"] if shared else f"{node}/{s['storage']}"
+            if key in seen:
+                continue
+            seen.add(key)
+            storages.append(
+                {
+                    "storage": s["storage"],
+                    "node": node,
+                    "shared": shared,
+                    "type": s.get("type", ""),
+                    "total": s.get("total", 0),
+                    "used": s.get("used", 0),
+                    "avail": s.get("avail", 0),
+                    "error": None,
+                }
+            )
+    storages.sort(key=lambda s: s["storage"])
+    return storages
+
+
+def _backup_item(item, storage, node):
+    """Normalise one storage content entry into the shape the UI consumes."""
+    try:
+        guest_type = _parse_backup_volid(item.get("volid", ""))[1]
+    except ValueError:
+        guest_type = ""
+    return {
+        "volid": item.get("volid", ""),
+        "type": guest_type,
+        "storage": storage,
+        "node": node,
+        "vmid": int(item["vmid"]) if item.get("vmid") else None,
+        "size": item.get("size", 0),
+        "ctime": item.get("ctime", 0),
+        "format": item.get("format", ""),
+        "subtype": item.get("subtype", ""),
+        "notes": item.get("notes", ""),
+        "protected": bool(item.get("protected")),
+        "verification": (item.get("verification") or {}).get("state", ""),
+    }
+
+
+def _collect_backups(storages):
+    """Fetch backup volumes from each storage, annotating them with their origin.
+
+    Storages are read independently so one slow or broken target degrades to an
+    error on its own card rather than failing the whole page.
+    """
+    backups = []
+    for s in storages:
+        proxmox = get_proxmox_connection(s["node"], auto_renew=True)
+        if not proxmox:
+            s["error"] = f"No connection to {s['node']}"
+            continue
+        try:
+            items = (
+                proxmox.nodes(s["node"])
+                .storage(s["storage"])
+                .content.get(content="backup")
+            )
+        except Exception as e:
+            s["error"] = str(e)
+            continue
+        for item in items:
+            backups.append(_backup_item(item, s["storage"], s["node"]))
+    backups.sort(key=lambda b: b.get("ctime") or 0, reverse=True)
+    return backups
+
+
+def _apply_real_sizes(storages, backups):
+    """Attach an on-disk size to every backup, alongside the reported one.
+
+    A file-based storage reports an archive's real compressed size, so it is
+    used as-is. Proxmox Backup Server reports each snapshot's *logical* size
+    instead, and summing deduplicated snapshots overstates disk use by an order
+    of magnitude — so those are scaled by the datastore's own used-to-logical
+    ratio. That makes a PBS guest's figure an estimate of its share of the
+    datastore, not a measurement; only the storage total is exact.
+    """
+    logical = defaultdict(int)
+    for b in backups:
+        logical[b["storage"]] += b["size"] or 0
+
+    ratios = {}
+    for s in storages:
+        s["logical"] = logical.get(s["storage"], 0)
+        s["dedup"] = s.get("type") == "pbs"
+        s["ratio"] = None
+        if s["dedup"] and s["logical"] and s.get("used"):
+            s["ratio"] = s["used"] / s["logical"]
+            ratios[s["storage"]] = s["ratio"]
+        # What the backups on this storage actually occupy: the datastore's own
+        # figure when it deduplicates, otherwise the archives add up exactly.
+        s["backup_used"] = s["used"] if s["dedup"] else s["logical"]
+
+    for b in backups:
+        ratio = ratios.get(b["storage"])
+        b["real"] = int((b["size"] or 0) * ratio) if ratio else (b["size"] or 0)
+        b["estimated"] = ratio is not None
+    return backups
+
+
+def _group_backups_by_guest(backups, guests):
+    """Join backups onto the cluster's guests, keeping unmatched ones as orphans.
+
+    An orphan is a backup whose VMID no longer exists in the cluster (the guest
+    was destroyed) — worth surfacing, since nothing else will ever prune it.
+    """
+    by_vmid = defaultdict(list)
+    for b in backups:
+        by_vmid[b["vmid"]].append(b)
+
+    rows = []
+    for g in guests:
+        vmid = int(g["vmid"])
+        items = by_vmid.pop(vmid, [])
+        rows.append(
+            {
+                "vmid": vmid,
+                "name": g.get("name") or f"VM {vmid}",
+                "type": g.get("type", ""),
+                "node": g.get("node", ""),
+                "status": g.get("status", ""),
+                "template": bool(g.get("template")),
+                "orphan": False,
+                "count": len(items),
+                "size": sum(i["size"] or 0 for i in items),
+                "real": sum(i.get("real", i["size"]) or 0 for i in items),
+                "estimated": any(i.get("estimated") for i in items),
+                "latest": max((i["ctime"] or 0 for i in items), default=0),
+                "backups": items,
+            }
+        )
+
+    for vmid, items in by_vmid.items():
+        rows.append(
+            {
+                "vmid": vmid,
+                "name": f"VMID {vmid}",
+                "type": "lxc" if items[0].get("subtype") == "lxc" else "qemu",
+                "node": "",
+                "status": "",
+                "template": False,
+                "orphan": True,
+                "count": len(items),
+                "size": sum(i["size"] or 0 for i in items),
+                "real": sum(i.get("real", i["size"]) or 0 for i in items),
+                "estimated": any(i.get("estimated") for i in items),
+                "latest": max((i["ctime"] or 0 for i in items), default=0),
+                "backups": items,
+            }
+        )
+
+    rows.sort(key=lambda r: (r["orphan"], r["vmid"] or 0))
+    return rows
+
+
+@app.route("/firewall")
+def firewall():
+    """Datacenter-wide firewall options and rules"""
+    return render_template("firewall.html")
+
+
+@app.route("/backups")
+def backups():
+    """Show scheduled backup jobs and stored backups, grouped per guest."""
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return render_template(
+            "backups.html",
+            jobs=[],
+            storages=[],
+            guests=[],
+            totals={},
+            pools=[],
+            error="No Proxmox connection available.",
+        )
+
+    error = None
+    try:
+        jobs = proxmox.cluster.backup.get()
+    except Exception as e:
+        jobs = []
+        error = str(e)
+
+    try:
+        resources = [
+            r for r in proxmox.cluster.resources.get(type="vm") if r.get("vmid")
+        ]
+    except Exception as e:
+        resources = []
+        error = error or str(e)
+
+    try:
+        pools = sorted(p["poolid"] for p in proxmox.pools.get() if p.get("poolid"))
+    except Exception:
+        pools = []
+
+    storages = _backup_storages(proxmox)
+    backup_items = _apply_real_sizes(storages, _collect_backups(storages))
+    guests = _group_backups_by_guest(backup_items, resources)
+
+    real_guests = [g for g in guests if not g["orphan"] and not g["template"]]
+    totals = {
+        "count": len(backup_items),
+        "size": sum(b["size"] or 0 for b in backup_items),
+        "real": sum(s["backup_used"] or 0 for s in storages),
+        "estimated": any(s["dedup"] for s in storages),
+        "covered": len([g for g in real_guests if g["count"] > 0]),
+        "guests": len(real_guests),
+        "latest": max((b["ctime"] or 0 for b in backup_items), default=0),
+        "orphans": len([g for g in guests if g["orphan"]]),
+    }
+
+    return render_template(
+        "backups.html",
+        jobs=sorted(jobs, key=lambda j: j.get("id", "")),
+        storages=storages,
+        guests=guests,
+        totals=totals,
+        pools=pools,
+        error=error,
+    )
 
 
 @app.route("/node/<node>")
@@ -3299,6 +4738,14 @@ def api_node_status(node):
         return jsonify({"error": str(e)}), 500
 
 
+# PVE 9 introduced 'vm-vol'/'ct-vol' as successors of 'images'/'rootdir';
+# storages may report either name.
+_GUEST_DISK_CONTENT = {
+    "qemu": {"images", "vm-vol"},
+    "lxc": {"rootdir", "ct-vol"},
+}
+
+
 @app.route("/api/node/<node>/storages")
 def api_node_storages(node):
     """API endpoint to get storage pools for a specific node"""
@@ -3317,12 +4764,9 @@ def api_node_storages(node):
             if storage.get("enabled", 0) == 1:
                 content_types = storage.get("content", "").split(",")
 
-                # Filter based on VM type
-                is_suitable = False
-                if vm_type == "qemu" and "images" in content_types:
-                    is_suitable = True
-                elif vm_type == "lxc" and "rootdir" in content_types:
-                    is_suitable = True
+                is_suitable = bool(
+                    _GUEST_DISK_CONTENT.get(vm_type, set()) & set(content_types)
+                )
 
                 if is_suitable:
                     # Calculate available space
@@ -4161,6 +5605,7 @@ def api_vm_tasks(node, vmid):
                         "qmclone",
                         "qmcreate",
                         "qmdestroy",
+                        "qmrestore",
                         "vzstart",
                         "vzstop",
                         "vzshutdown",
@@ -4168,6 +5613,7 @@ def api_vm_tasks(node, vmid):
                         "vzclone",
                         "vzcreate",
                         "vzdestroy",
+                        "vzrestore",
                     ]
                     and vmid in str(task.get("id", ""))
                 )
@@ -4270,6 +5716,7 @@ def api_cluster_tasks():
                 "qmdestroy",
                 "qmtemplate",
                 "qmdisk",
+                "qmrestore",
                 "vzstart",
                 "vzstop",
                 "vzshutdown",
@@ -4278,6 +5725,7 @@ def api_cluster_tasks():
                 "vzcreate",
                 "vzdestroy",
                 "vzdump",
+                "vzrestore",
             ]:
                 try:
                     upid_parts = upid.split(":")
@@ -4605,6 +6053,843 @@ def api_vm_config(node, vmid):
         return jsonify({"error": str(e)}), 500
 
 
+# Snapshots API
+# PVE validates snapname against the pve-configid format (max 40 chars); reject
+# bad names here so the user gets a readable message instead of a 400 from PVE.
+SNAPSHOT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,39}$")
+
+
+def _guest_type(proxmox, node, vmid):
+    """Return 'qemu' or 'lxc' for a guest, probing QEMU first."""
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+        return "qemu"
+    except Exception:
+        return "lxc"
+
+
+def _guest_endpoint(proxmox, node, vmid, vm_type):
+    if vm_type == "qemu":
+        return proxmox.nodes(node).qemu(vmid)
+    return proxmox.nodes(node).lxc(vmid)
+
+
+def _validate_snapshot_name(name):
+    """Return an error string for an unusable snapshot name, else None."""
+    if not name:
+        return "Snapshot name is required"
+    if name == "current":
+        return "'current' is reserved by Proxmox"
+    if not SNAPSHOT_NAME_RE.match(name):
+        return (
+            "Invalid snapshot name: use 2-40 characters, start with a letter and "
+            "use only letters, digits, underscore or hyphen"
+        )
+    return None
+
+
+@app.route("/api/vm/<node>/<vmid>/snapshots", methods=["GET", "POST"])
+def api_vm_snapshots(node, vmid):
+    """List snapshots for a guest, or create a new one."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = _guest_type(proxmox, node, vmid)
+    guest = _guest_endpoint(proxmox, node, vmid, vm_type)
+
+    if request.method == "GET":
+        try:
+            snapshots = guest.snapshot.get() or []
+        except Exception as e:
+            return _proxmox_error_response(e)
+
+        current = None
+        stored = []
+        for snap in snapshots:
+            entry = {
+                "name": snap.get("name"),
+                "description": (snap.get("description") or "").strip(),
+                "parent": snap.get("parent"),
+                "snaptime": snap.get("snaptime"),
+                "vmstate": int(snap.get("vmstate") or 0),
+            }
+            if entry["name"] == "current":
+                current = entry
+            else:
+                stored.append(entry)
+
+        stored.sort(key=lambda s: s.get("snaptime") or 0)
+        return jsonify(
+            {
+                "vm_type": vm_type,
+                "snapshots": stored,
+                "current": current,
+                "count": len(stored),
+            }
+        )
+
+    data = request.get_json(silent=True) or {}
+    snapname = (data.get("name") or "").strip()
+    error = _validate_snapshot_name(snapname)
+    if error:
+        return jsonify({"error": error}), 400
+
+    params = {"snapname": snapname}
+    description = (data.get("description") or "").strip()
+    if description:
+        params["description"] = description
+    # vmstate (save RAM) only exists on the QEMU endpoint.
+    if vm_type == "qemu" and data.get("vmstate"):
+        params["vmstate"] = 1
+
+    try:
+        upid = guest.snapshot.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    return jsonify(
+        {
+            "success": True,
+            "message": f"Snapshot '{snapname}' started.",
+            "upid": upid,
+        }
+    )
+
+
+@app.route("/api/vm/<node>/<vmid>/snapshots/<snapname>", methods=["DELETE"])
+def api_vm_snapshot_delete(node, vmid, snapname):
+    """Delete a snapshot."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    error = _validate_snapshot_name(snapname)
+    if error:
+        return jsonify({"error": error}), 400
+
+    vm_type = _guest_type(proxmox, node, vmid)
+    guest = _guest_endpoint(proxmox, node, vmid, vm_type)
+
+    try:
+        upid = guest.snapshot(snapname).delete()
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    return jsonify(
+        {
+            "success": True,
+            "message": f"Deleting snapshot '{snapname}'.",
+            "upid": upid,
+        }
+    )
+
+
+@app.route("/api/vm/<node>/<vmid>/snapshots/<snapname>/rollback", methods=["POST"])
+def api_vm_snapshot_rollback(node, vmid, snapname):
+    """Roll the guest back to a snapshot."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    error = _validate_snapshot_name(snapname)
+    if error:
+        return jsonify({"error": error}), 400
+
+    vm_type = _guest_type(proxmox, node, vmid)
+    guest = _guest_endpoint(proxmox, node, vmid, vm_type)
+
+    data = request.get_json(silent=True) or {}
+    params = {}
+    if data.get("start"):
+        params["start"] = 1
+
+    try:
+        upid = guest.snapshot(snapname).rollback.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    return jsonify(
+        {
+            "success": True,
+            "message": f"Rolling back to snapshot '{snapname}'.",
+            "upid": upid,
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Firewall (cluster / node / guest)
+# ---------------------------------------------------------------------------
+# PVE exposes the same rules/options API at all three levels, so one set of
+# handlers serves /api/cluster/firewall, /api/node/<node>/firewall and
+# /api/vm/<node>/<vmid>/firewall; the URL arguments pick the scope.
+
+_FW_POLICIES = ("ACCEPT", "REJECT", "DROP")
+_FW_OPTION_CHOICES = {
+    "cluster": {
+        "enable": None,
+        "policy_in": _FW_POLICIES,
+        "policy_out": _FW_POLICIES,
+        "policy_forward": ("ACCEPT", "DROP"),
+    },
+    "node": {"enable": None},
+    "guest": {"enable": None, "policy_in": _FW_POLICIES, "policy_out": _FW_POLICIES},
+}
+# What PVE applies when an option is absent from the config.
+_FW_OPTION_DEFAULTS = {
+    "cluster": {
+        "enable": 0,
+        "policy_in": "DROP",
+        "policy_out": "ACCEPT",
+        "policy_forward": "ACCEPT",
+    },
+    "node": {"enable": 1},
+    "guest": {"enable": 0, "policy_in": "DROP", "policy_out": "ACCEPT"},
+}
+_FW_RULE_TYPES = ("in", "out", "forward", "group")
+_FW_LOG_LEVELS = (
+    "emerg",
+    "alert",
+    "crit",
+    "err",
+    "warning",
+    "notice",
+    "info",
+    "debug",
+    "nolog",
+)
+_FW_RULE_TEXT_FIELDS = (
+    "macro",
+    "proto",
+    "source",
+    "dest",
+    "sport",
+    "dport",
+    "iface",
+    "icmp-type",
+    "comment",
+)
+_FW_GROUP_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,17}$")
+
+
+def _fw_scope(node, vmid):
+    if vmid is not None:
+        return "guest"
+    return "node" if node is not None else "cluster"
+
+
+def _fw_target(node, vmid):
+    """Return (scope, firewall endpoint, proxmox, guest endpoint|None, error response|None)."""
+    scope = _fw_scope(node, vmid)
+    if scope == "cluster":
+        proxmox = _any_live_connection()
+    else:
+        proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return scope, None, None, None, (jsonify({"error": "Node not found"}), 404)
+    if scope == "cluster":
+        return scope, proxmox.cluster.firewall, proxmox, None, None
+    if scope == "node":
+        return scope, proxmox.nodes(node).firewall, proxmox, None, None
+    guest = _guest_endpoint(proxmox, node, vmid, _guest_type(proxmox, node, vmid))
+    return scope, guest.firewall, proxmox, guest, None
+
+
+def _fw_rules_target(node, vmid, group):
+    """Return (scope, rules endpoint, error response|None).
+
+    A security group's rules sit at cluster/firewall/groups/<group> rather than
+    under a `rules` child, but take the same list/add/edit/move/delete calls.
+    """
+    if group is not None:
+        if not _FW_GROUP_NAME_RE.match(group):
+            return "group", None, (jsonify({"error": "Invalid group name"}), 400)
+        proxmox = _any_live_connection()
+        if not proxmox:
+            return "group", None, (jsonify({"error": "No live connection"}), 503)
+        return "group", proxmox.cluster.firewall.groups(group), None
+    scope, fw, _proxmox, _guest, err = _fw_target(node, vmid)
+    return scope, (fw.rules if fw is not None else None), err
+
+
+def _fw_rule_params(data, editing):
+    """Validate a rule body into (params, delete keys, error).
+
+    On edit, a field sent empty is cleared via PVE's `delete` list; otherwise
+    PVE would keep the old value.
+    """
+    params, delete = {}, []
+    rule_type = (data.get("type") or "").strip()
+    if rule_type not in _FW_RULE_TYPES:
+        return None, None, f"type must be one of {', '.join(_FW_RULE_TYPES)}"
+    params["type"] = rule_type
+
+    action = (data.get("action") or "").strip()
+    if rule_type == "group":
+        if not _FW_GROUP_NAME_RE.match(action):
+            return None, None, "A group rule needs a security group name as action"
+    elif action not in _FW_POLICIES:
+        return None, None, f"action must be one of {', '.join(_FW_POLICIES)}"
+    params["action"] = action
+
+    for key in _FW_RULE_TEXT_FIELDS:
+        value = data.get(key)
+        value = "" if value is None else str(value).strip()
+        if "\n" in value or "\r" in value or len(value) > 512:
+            return None, None, f"Invalid value for {key}"
+        if value:
+            params[key] = value
+        elif editing:
+            delete.append(key)
+
+    log = (data.get("log") or "").strip()
+    if log:
+        if log not in _FW_LOG_LEVELS:
+            return None, None, "Invalid log level"
+        params["log"] = log
+    elif editing:
+        delete.append("log")
+
+    params["enable"] = 1 if data.get("enable") else 0
+    digest = data.get("digest")
+    if digest:
+        params["digest"] = str(digest)
+    return params, delete, None
+
+
+@app.route("/api/cluster/firewall/options", methods=["GET", "PUT"])
+@app.route("/api/node/<node>/firewall/options", methods=["GET", "PUT"])
+@app.route("/api/vm/<node>/<vmid>/firewall/options", methods=["GET", "PUT"])
+def api_firewall_options(node=None, vmid=None):
+    """Read or change firewall options (enable flag, default policies)."""
+    scope, fw, proxmox, guest, err = _fw_target(node, vmid)
+    if err:
+        return err
+    choices = _FW_OPTION_CHOICES[scope]
+
+    if request.method == "GET":
+        try:
+            raw = fw.options.get() or {}
+        except Exception as e:
+            return _proxmox_error_response(e)
+        result = {
+            "scope": scope,
+            "options": {k: raw[k] for k in choices if k in raw},
+            "defaults": _FW_OPTION_DEFAULTS[scope],
+            "digest": raw.get("digest"),
+        }
+        if scope != "cluster":
+            # Node and guest rules only take effect while the datacenter
+            # firewall is on, so the UI needs to warn when it is off.
+            try:
+                cluster_opts = proxmox.cluster.firewall.options.get() or {}
+                result["cluster_enabled"] = bool(int(cluster_opts.get("enable") or 0))
+            except Exception:
+                result["cluster_enabled"] = None
+        if scope == "guest":
+            # Guest rules only apply on NICs that carry firewall=1.
+            try:
+                config = guest.config.get() or {}
+            except Exception:
+                config = {}
+            try:
+                pending = {
+                    p["key"]: p.get("pending")
+                    for p in (guest.pending.get() or [])
+                    if "pending" in p
+                }
+            except Exception:
+                pending = {}
+
+            def has_fw(v):
+                return "firewall=1" in str(v).split(",")
+
+            result["nics"] = [
+                {
+                    "key": k,
+                    "firewall": has_fw(v),
+                    "pending": k in pending and has_fw(pending[k]) != has_fw(v),
+                }
+                for k, v in sorted(config.items())
+                if re.match(r"^net\d+$", k)
+            ]
+        return jsonify(result)
+
+    data = request.get_json(silent=True) or {}
+    params, delete = {}, []
+    for key, allowed in choices.items():
+        if key not in data:
+            continue
+        value = data[key]
+        if key == "enable":
+            params["enable"] = 1 if value else 0
+        elif value in (None, ""):
+            delete.append(key)
+        elif value in allowed:
+            params[key] = value
+        else:
+            return jsonify({"error": f"Invalid value for {key}"}), 400
+    if not params and not delete:
+        return jsonify({"error": "Nothing to change"}), 400
+    if delete:
+        params["delete"] = ",".join(delete)
+    if data.get("digest"):
+        params["digest"] = str(data["digest"])
+    try:
+        fw.options.put(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": "Firewall options saved."})
+
+
+@app.route("/api/cluster/firewall/rules", methods=["GET", "POST"])
+@app.route("/api/node/<node>/firewall/rules", methods=["GET", "POST"])
+@app.route("/api/vm/<node>/<vmid>/firewall/rules", methods=["GET", "POST"])
+@app.route("/api/cluster/firewall/groups/<group>/rules", methods=["GET", "POST"])
+def api_firewall_rules(node=None, vmid=None, group=None):
+    """List firewall rules, or add one (PVE always inserts new rules at the top)."""
+    scope, rules_ep, err = _fw_rules_target(node, vmid, group)
+    if err:
+        return err
+
+    if request.method == "GET":
+        try:
+            rules = rules_ep.get() or []
+        except Exception as e:
+            return _proxmox_error_response(e)
+        rules.sort(key=lambda r: r.get("pos", 0))
+        return jsonify({"scope": scope, "rules": rules})
+
+    data = request.get_json(silent=True) or {}
+    params, _delete, error = _fw_rule_params(data, editing=False)
+    if error:
+        return jsonify({"error": error}), 400
+    try:
+        rules_ep.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": "Firewall rule added."})
+
+
+@app.route("/api/cluster/firewall/rules/<int:pos>", methods=["PUT", "DELETE"])
+@app.route("/api/node/<node>/firewall/rules/<int:pos>", methods=["PUT", "DELETE"])
+@app.route("/api/vm/<node>/<vmid>/firewall/rules/<int:pos>", methods=["PUT", "DELETE"])
+@app.route(
+    "/api/cluster/firewall/groups/<group>/rules/<int:pos>", methods=["PUT", "DELETE"]
+)
+def api_firewall_rule(pos, node=None, vmid=None, group=None):
+    """Edit, move (`move: up|down`) or delete the rule at `pos`."""
+    _scope, rules_ep, err = _fw_rules_target(node, vmid, group)
+    if err:
+        return err
+
+    if request.method == "DELETE":
+        params = {}
+        if request.args.get("digest"):
+            params["digest"] = request.args["digest"]
+        try:
+            rules_ep(pos).delete(**params)
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"success": True, "message": "Firewall rule deleted."})
+
+    data = request.get_json(silent=True) or {}
+    move = data.get("move")
+    if move:
+        if move not in ("up", "down"):
+            return jsonify({"error": "move must be 'up' or 'down'"}), 400
+        if move == "up" and pos == 0:
+            return jsonify({"error": "Rule is already first"}), 400
+        # PVE inserts the rule before the rule that is at `moveto` in the
+        # original list, so one step down means skipping past pos + 1.
+        params = {"moveto": pos - 1 if move == "up" else pos + 2}
+        if data.get("digest"):
+            params["digest"] = str(data["digest"])
+        try:
+            rules_ep(pos).put(**params)
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"success": True, "message": "Firewall rule moved."})
+
+    if set(data) <= {"enable", "digest"} and "enable" in data:
+        params = {"enable": 1 if data["enable"] else 0}
+        if data.get("digest"):
+            params["digest"] = str(data["digest"])
+    else:
+        params, delete, error = _fw_rule_params(data, editing=True)
+        if error:
+            return jsonify({"error": error}), 400
+        if delete:
+            params["delete"] = ",".join(delete)
+    try:
+        rules_ep(pos).put(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": "Firewall rule saved."})
+
+
+@app.route("/api/vm/<node>/<vmid>/firewall/nics/<key>", methods=["PUT"])
+def api_firewall_nic(node, vmid, key):
+    """Set or clear the firewall=1 flag on one guest NIC, keeping its other settings."""
+    if not re.match(r"^net\d+$", key):
+        return jsonify({"error": "Invalid interface key"}), 400
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    guest = _guest_endpoint(proxmox, node, vmid, _guest_type(proxmox, node, vmid))
+    enable = bool((request.get_json(silent=True) or {}).get("firewall"))
+
+    try:
+        config = guest.config.get() or {}
+        value = config.get(key)
+        if not value:
+            return jsonify({"error": f"{key} not found"}), 404
+        parts = [p for p in str(value).split(",") if not p.startswith("firewall=")]
+        if enable:
+            parts.append("firewall=1")
+        params = {key: ",".join(parts)}
+        if config.get("digest"):
+            params["digest"] = config["digest"]
+        guest.config.put(**params)
+        # Without NIC hotplug on a running guest, PVE parks the change as pending.
+        applied = (
+            "firewall=1" in str((guest.config.get() or {}).get(key, "")).split(",")
+        ) == enable
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    state = "on" if enable else "off"
+    if applied:
+        return jsonify({"success": True, "message": f"Firewall {state} for {key}."})
+    return jsonify(
+        {
+            "success": True,
+            "pending": True,
+            "message": f"Firewall {state} for {key} saved as a pending change; "
+            "it applies after the guest restarts.",
+        }
+    )
+
+
+_FW_OBJECT_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,63}$")
+_FW_CIDR_RE = re.compile(r"^[A-Za-z0-9:./_-]{1,64}$")
+
+
+def _fw_comment(data):
+    comment = str(data.get("comment") or "").strip()
+    if "\n" in comment or "\r" in comment or len(comment) > 512:
+        return None
+    return comment
+
+
+def _fw_cluster():
+    proxmox = _any_live_connection()
+    return proxmox.cluster.firewall if proxmox else None
+
+
+@app.route("/api/cluster/firewall/groups", methods=["GET", "POST"])
+def api_firewall_groups():
+    """List security groups, or create one."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if request.method == "GET":
+        try:
+            groups = fw.groups.get() or []
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"groups": sorted(groups, key=lambda g: g.get("group", ""))})
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("group") or "").strip()
+    comment = _fw_comment(data)
+    if not _FW_GROUP_NAME_RE.match(name):
+        return (
+            jsonify(
+                {
+                    "error": "Group name: 2-18 chars, letter first, then letters, digits, - or _"
+                }
+            ),
+            400,
+        )
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    params = {"group": name}
+    if comment:
+        params["comment"] = comment
+    try:
+        fw.groups.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Security group '{name}' created."})
+
+
+@app.route("/api/cluster/firewall/groups/<group>", methods=["PUT", "DELETE"])
+def api_firewall_group(group):
+    """Rename / re-comment a security group, or delete it (PVE refuses non-empty ones)."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if not _FW_GROUP_NAME_RE.match(group):
+        return jsonify({"error": "Invalid group name"}), 400
+    if request.method == "DELETE":
+        try:
+            fw.groups(group).delete()
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify(
+            {"success": True, "message": f"Security group '{group}' deleted."}
+        )
+
+    data = request.get_json(silent=True) or {}
+    new_name = str(data.get("group") or group).strip()
+    comment = _fw_comment(data)
+    if not _FW_GROUP_NAME_RE.match(new_name):
+        return jsonify({"error": "Invalid group name"}), 400
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    # PVE updates a group through POST with rename=<current name>; renaming to
+    # the same name just changes the comment.
+    params = {"group": new_name, "rename": group, "comment": comment}
+    if data.get("digest"):
+        params["digest"] = str(data["digest"])
+    try:
+        fw.groups.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Security group '{new_name}' saved."})
+
+
+@app.route("/api/cluster/firewall/aliases", methods=["GET", "POST"])
+def api_firewall_aliases():
+    """List aliases, or create one."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if request.method == "GET":
+        try:
+            aliases = fw.aliases.get() or []
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"aliases": sorted(aliases, key=lambda a: a.get("name", ""))})
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    cidr = str(data.get("cidr") or "").strip()
+    comment = _fw_comment(data)
+    if not _FW_OBJECT_NAME_RE.match(name):
+        return (
+            jsonify(
+                {"error": "Alias name: letter first, then letters, digits, - or _"}
+            ),
+            400,
+        )
+    if not _FW_CIDR_RE.match(cidr):
+        return jsonify({"error": "An IP address or CIDR is required"}), 400
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    params = {"name": name, "cidr": cidr}
+    if comment:
+        params["comment"] = comment
+    try:
+        fw.aliases.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Alias '{name}' created."})
+
+
+@app.route("/api/cluster/firewall/aliases/<name>", methods=["PUT", "DELETE"])
+def api_firewall_alias(name):
+    """Edit (optionally rename) or delete an alias."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if not _FW_OBJECT_NAME_RE.match(name):
+        return jsonify({"error": "Invalid alias name"}), 400
+    if request.method == "DELETE":
+        params = {}
+        if request.args.get("digest"):
+            params["digest"] = request.args["digest"]
+        try:
+            fw.aliases(name).delete(**params)
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"success": True, "message": f"Alias '{name}' deleted."})
+
+    data = request.get_json(silent=True) or {}
+    cidr = str(data.get("cidr") or "").strip()
+    new_name = str(data.get("name") or name).strip()
+    comment = _fw_comment(data)
+    if not _FW_CIDR_RE.match(cidr):
+        return jsonify({"error": "An IP address or CIDR is required"}), 400
+    if not _FW_OBJECT_NAME_RE.match(new_name):
+        return jsonify({"error": "Invalid alias name"}), 400
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    params = {"cidr": cidr, "comment": comment}
+    if new_name != name:
+        params["rename"] = new_name
+    if data.get("digest"):
+        params["digest"] = str(data["digest"])
+    try:
+        fw.aliases(name).put(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Alias '{new_name}' saved."})
+
+
+@app.route("/api/cluster/firewall/ipsets", methods=["GET", "POST"])
+def api_firewall_ipsets():
+    """List IP sets (with their entries), or create one."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if request.method == "GET":
+        try:
+            ipsets = fw.ipset.get() or []
+            for s in ipsets:
+                s["entries"] = sorted(
+                    fw.ipset(s["name"]).get() or [], key=lambda e: e.get("cidr", "")
+                )
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"ipsets": sorted(ipsets, key=lambda s: s.get("name", ""))})
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    comment = _fw_comment(data)
+    if not _FW_OBJECT_NAME_RE.match(name):
+        return (
+            jsonify(
+                {"error": "IP set name: letter first, then letters, digits, - or _"}
+            ),
+            400,
+        )
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    params = {"name": name}
+    if comment:
+        params["comment"] = comment
+    try:
+        fw.ipset.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"IP set '{name}' created."})
+
+
+@app.route("/api/cluster/firewall/ipsets/<name>", methods=["PUT", "DELETE"])
+def api_firewall_ipset(name):
+    """Rename / re-comment an IP set, or delete it together with its entries."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if not _FW_OBJECT_NAME_RE.match(name):
+        return jsonify({"error": "Invalid IP set name"}), 400
+    if request.method == "DELETE":
+        try:
+            # Without force PVE refuses to delete an IP set that has entries;
+            # the UI has already asked the user to confirm that.
+            fw.ipset(name).delete(force=1)
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"success": True, "message": f"IP set '{name}' deleted."})
+
+    data = request.get_json(silent=True) or {}
+    new_name = str(data.get("name") or name).strip()
+    comment = _fw_comment(data)
+    if not _FW_OBJECT_NAME_RE.match(new_name):
+        return jsonify({"error": "Invalid IP set name"}), 400
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    # Same as groups: POST with rename=<current name> updates in place.
+    params = {"name": new_name, "rename": name, "comment": comment}
+    if data.get("digest"):
+        params["digest"] = str(data["digest"])
+    try:
+        fw.ipset.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"IP set '{new_name}' saved."})
+
+
+@app.route("/api/cluster/firewall/ipsets/<name>/entries", methods=["POST"])
+@app.route(
+    "/api/cluster/firewall/ipsets/<name>/entries/<path:cidr>", methods=["PUT", "DELETE"]
+)
+def api_firewall_ipset_entry(name, cidr=None):
+    """Add, edit (comment / nomatch) or remove one IP set entry."""
+    fw = _fw_cluster()
+    if fw is None:
+        return jsonify({"error": "No live connection"}), 503
+    if not _FW_OBJECT_NAME_RE.match(name):
+        return jsonify({"error": "Invalid IP set name"}), 400
+    data = request.get_json(silent=True) or {}
+    if request.method == "POST":
+        cidr = str(data.get("cidr") or "").strip()
+    if not cidr or not _FW_CIDR_RE.match(cidr):
+        return jsonify({"error": "An IP address, CIDR or alias is required"}), 400
+    # PVE's own UI puts the CIDR into the path unencoded (slash included).
+    entry = fw.ipset(name)(cidr)
+
+    if request.method == "DELETE":
+        params = {}
+        if request.args.get("digest"):
+            params["digest"] = request.args["digest"]
+        try:
+            entry.delete(**params)
+        except Exception as e:
+            return _proxmox_error_response(e)
+        return jsonify({"success": True, "message": f"Removed {cidr} from '{name}'."})
+
+    comment = _fw_comment(data)
+    if comment is None:
+        return jsonify({"error": "Invalid comment"}), 400
+    params = {"nomatch": 1 if data.get("nomatch") else 0}
+    try:
+        if request.method == "POST":
+            if comment:
+                params["comment"] = comment
+            fw.ipset(name).post(cidr=cidr, **params)
+            msg = f"Added {cidr} to '{name}'."
+        else:
+            params["comment"] = comment
+            if data.get("digest"):
+                params["digest"] = str(data["digest"])
+            entry.put(**params)
+            msg = f"Saved {cidr} in '{name}'."
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": msg})
+
+
+@app.route("/api/firewall/choices")
+def api_firewall_choices():
+    """Macros, security groups, aliases and IP sets for the rule editor's pickers."""
+    proxmox = _any_live_connection()
+    if not proxmox:
+        return jsonify({"error": "No live connection"}), 503
+    try:
+        macros = proxmox.cluster.firewall.macros.get() or []
+        groups = proxmox.cluster.firewall.groups.get() or []
+        aliases = proxmox.cluster.firewall.aliases.get() or []
+        ipsets = proxmox.cluster.firewall.ipset.get() or []
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify(
+        {
+            "macros": sorted(
+                ({"name": m.get("macro"), "descr": m.get("descr", "")} for m in macros),
+                key=lambda m: m["name"] or "",
+            ),
+            "groups": sorted(g.get("group") for g in groups if g.get("group")),
+            # Rules reference these as `name` (alias) and `+name` (IP set).
+            "addresses": sorted(a["name"] for a in aliases if a.get("name"))
+            + sorted("+" + s["name"] for s in ipsets if s.get("name")),
+        }
+    )
+
+
 @app.route("/api/vm/<node>/<vmid>/resize-disk", methods=["PUT"])
 def api_vm_resize_disk(node, vmid):
     """Resize VM/Container disk"""
@@ -4649,6 +6934,268 @@ def api_vm_resize_disk(node, vmid):
 
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/vm/<node>/<vmid>/disks", methods=["POST"])
+def api_vm_add_disk(node, vmid):
+    """Allocate a new disk (QEMU) or mount point (LXC) on an existing guest."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = "qemu"
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+    except Exception:
+        vm_type = "lxc"
+
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "No data provided"}), 400
+
+        storage = (data.get("storage") or "").strip()
+        if not storage:
+            return jsonify({"error": "storage is required"}), 400
+
+        try:
+            size_gb = int(data.get("size_gb"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "size_gb must be an integer"}), 400
+        if size_gb <= 0:
+            return jsonify({"error": "size_gb must be greater than 0"}), 400
+
+        if vm_type == "qemu":
+            bus = (data.get("bus") or "").strip().lower()
+            if bus not in DISK_BUS_MAX_INDEX:
+                return (
+                    jsonify({"error": "bus must be one of: scsi, virtio, ide, sata"}),
+                    400,
+                )
+            config = proxmox.nodes(node).qemu(vmid).config.get()
+            idx = _next_key_index(config, bus)
+            if idx > DISK_BUS_MAX_INDEX[bus]:
+                return jsonify({"error": f"No free {bus} slots available"}), 400
+
+            value = _build_qemu_disk_value(
+                storage,
+                size_gb,
+                cache=data.get("cache") or None,
+                discard=bool(data.get("discard")),
+                ssd=bool(data.get("ssd")),
+                iothread=bool(data.get("iothread")),
+                backup=data.get("backup", True),
+            )
+            key = f"{bus}{idx}"
+            proxmox.nodes(node).qemu(vmid).config.put(**{key: value})
+        else:
+            path = (data.get("path") or "").strip()
+            if not path.startswith("/"):
+                return (
+                    jsonify({"error": "path must be an absolute container path"}),
+                    400,
+                )
+            config = proxmox.nodes(node).lxc(vmid).config.get()
+            idx = _next_key_index(config, "mp")
+            if idx > MP_MAX_INDEX:
+                return jsonify({"error": "No free mount point slots available"}), 400
+
+            value = _build_lxc_mp_value(
+                storage, size_gb, path, backup=data.get("backup", True)
+            )
+            key = f"mp{idx}"
+            proxmox.nodes(node).lxc(vmid).config.put(**{key: value})
+
+        return jsonify(
+            {
+                "success": True,
+                "message": f"Disk {key} ({storage}:{size_gb}) added",
+                "key": key,
+            }
+        )
+
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/vm/<node>/<vmid>/disks/<key>", methods=["DELETE"])
+def api_vm_remove_disk(node, vmid, key):
+    """Detach a disk/mount point. The underlying volume is kept as unusedN."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = "qemu"
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+    except Exception:
+        vm_type = "lxc"
+
+    if key == "rootfs":
+        return (
+            jsonify({"error": "The container root filesystem cannot be removed"}),
+            400,
+        )
+
+    disk_pattern = re.compile(r"^(scsi|virtio|ide|sata|mp)\d+$")
+    if not disk_pattern.match(key):
+        return jsonify({"error": f"'{key}' is not a removable disk key"}), 400
+
+    try:
+        if vm_type == "qemu":
+            config = proxmox.nodes(node).qemu(vmid).config.get()
+        else:
+            config = proxmox.nodes(node).lxc(vmid).config.get()
+
+        if key not in config:
+            return jsonify({"error": f"Key '{key}' not found in guest config"}), 404
+
+        if vm_type == "qemu":
+            proxmox.nodes(node).qemu(vmid).config.put(delete=key)
+        else:
+            proxmox.nodes(node).lxc(vmid).config.put(delete=key)
+
+        return jsonify(
+            {
+                "success": True,
+                "message": (
+                    f"Disk {key} detached. The underlying volume was kept as an "
+                    "unused volume (unusedN) and was not erased."
+                ),
+            }
+        )
+
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/vm/<node>/<vmid>/netifs", methods=["POST"])
+def api_vm_add_netif(node, vmid):
+    """Add a new network interface (netN) to an existing guest."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = "qemu"
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+    except Exception:
+        vm_type = "lxc"
+
+    try:
+        data = request.get_json()
+        if not data:
+            return jsonify({"error": "No data provided"}), 400
+
+        bridge = (data.get("bridge") or "").strip()
+        if not bridge:
+            return jsonify({"error": "bridge is required"}), 400
+
+        vlan = data.get("vlan") or None
+        if vlan is not None:
+            try:
+                vlan = int(vlan)
+            except (TypeError, ValueError):
+                return jsonify({"error": "vlan must be an integer"}), 400
+            if not (1 <= vlan <= 4094):
+                return jsonify({"error": "vlan must be between 1 and 4094"}), 400
+
+        rate = data.get("rate") or None
+        if rate is not None:
+            try:
+                rate = float(rate)
+            except (TypeError, ValueError):
+                return jsonify({"error": "rate must be a number"}), 400
+
+        mac = (data.get("mac") or "").strip() or None
+        firewall = bool(data.get("firewall"))
+
+        if vm_type == "qemu":
+            config = proxmox.nodes(node).qemu(vmid).config.get()
+            model = (data.get("model") or "virtio").strip().lower()
+            if model not in ("virtio", "e1000", "rtl8139"):
+                return (
+                    jsonify({"error": "model must be one of: virtio, e1000, rtl8139"}),
+                    400,
+                )
+            idx = _next_key_index(config, "net")
+            if idx > NET_MAX_INDEX:
+                return (
+                    jsonify({"error": "No free network interface slots available"}),
+                    400,
+                )
+
+            value = _build_qemu_net_value(
+                model, bridge, vlan=vlan, firewall=firewall, mac=mac, rate=rate
+            )
+            key = f"net{idx}"
+            proxmox.nodes(node).qemu(vmid).config.put(**{key: value})
+        else:
+            config = proxmox.nodes(node).lxc(vmid).config.get()
+            idx = _next_key_index(config, "net")
+            if idx > NET_MAX_INDEX:
+                return (
+                    jsonify({"error": "No free network interface slots available"}),
+                    400,
+                )
+
+            name = (data.get("name") or f"eth{idx}").strip()
+
+            value = _build_lxc_net_value(
+                name, bridge, vlan=vlan, firewall=firewall, mac=mac, rate=rate
+            )
+            key = f"net{idx}"
+            proxmox.nodes(node).lxc(vmid).config.put(**{key: value})
+
+        return jsonify(
+            {
+                "success": True,
+                "message": f"Network interface {key} added",
+                "key": key,
+            }
+        )
+
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/vm/<node>/<vmid>/netifs/<key>", methods=["DELETE"])
+def api_vm_remove_netif(node, vmid, key):
+    """Remove a network interface by config key."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = "qemu"
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+    except Exception:
+        vm_type = "lxc"
+
+    if not re.match(r"^net\d+$", key):
+        return (
+            jsonify({"error": f"'{key}' is not a removable network interface key"}),
+            400,
+        )
+
+    try:
+        if vm_type == "qemu":
+            config = proxmox.nodes(node).qemu(vmid).config.get()
+        else:
+            config = proxmox.nodes(node).lxc(vmid).config.get()
+
+        if key not in config:
+            return jsonify({"error": f"Key '{key}' not found in guest config"}), 404
+
+        if vm_type == "qemu":
+            proxmox.nodes(node).qemu(vmid).config.put(delete=key)
+        else:
+            proxmox.nodes(node).lxc(vmid).config.put(delete=key)
+
+        return jsonify({"success": True, "message": f"Network interface {key} removed"})
+
+    except Exception as e:
+        return _proxmox_error_response(e)
 
 
 @app.route("/api/vm/<node>/<vmid>/iso/attach", methods=["POST"])
@@ -5257,6 +7804,318 @@ def vm_console(node, vmid):
         return redirect(url_for("vm_detail", node=node, vmid=vmid))
 
 
+# =============================================================================
+# Terminal (termproxy) Endpoints
+#
+# Same shape as the VNC proxy above: a POST mints a short-lived session and the
+# browser opens a websocket against ProxUI, which relays to the PVE node. The
+# browser never gets the PVE ticket — the relay performs the termproxy
+# handshake itself, so tickets stay server-side.
+# =============================================================================
+
+SHELL_TOKEN_AUTH_MESSAGE = (
+    "This node's connection uses an API token. Proxmox only issues console "
+    "(termproxy) tickets to username/password logins, so the terminal is not "
+    "available. Reconnect this cluster with a username and password to use it."
+)
+
+
+def cleanup_expired_shell_sessions():
+    """Remove shell sessions that were never redeemed."""
+    now = time.time()
+    with shell_sessions_lock:
+        expired = [
+            sid
+            for sid, data in shell_sessions.items()
+            if now - data["created_at"] > SHELL_SESSION_TIMEOUT
+        ]
+        for sid in expired:
+            del shell_sessions[sid]
+
+
+def _shell_uses_token_auth(node):
+    """True if this node's connection can't open a console (API token auth)."""
+    meta = connection_metadata.get(node) or {}
+    return bool(meta.get("token_name")) and not meta.get("password")
+
+
+def _create_shell_session(node, term_path, ws_path, params=None, timeout=20):
+    """Mint a termproxy ticket and stash it as a single-use shell session.
+
+    Returns the session id. Never log or return the ticket itself.
+    """
+    host, login_ticket, csrf, verify = _pve_login_ticket(node)
+    r = requests.post(
+        f"https://{host}:8006/api2/json{term_path}",
+        headers={
+            "CSRFPreventionToken": csrf,
+            "Cookie": f"PVEAuthCookie={login_ticket}",
+        },
+        data=params or {},
+        verify=verify,
+        timeout=timeout,
+    )
+    if r.status_code == 403:
+        raise SnippetWriteError(
+            "Proxmox denied the console session — the API user needs the "
+            "'Sys.Console' privilege on the node (or 'VM.Console' on the guest)."
+        )
+    r.raise_for_status()
+    d = r.json()["data"]
+
+    cleanup_expired_shell_sessions()
+    session_id = str(uuid.uuid4())
+    with shell_sessions_lock:
+        shell_sessions[session_id] = {
+            "host": host,
+            "verify_ssl": verify,
+            "auth_ticket": login_ticket,
+            "ticket": d["ticket"],
+            "port": d["port"],
+            "user": d["user"],
+            "ws_path": ws_path,
+            "created_at": time.time(),
+        }
+    return session_id
+
+
+def _shell_session_response(node, term_path, ws_path, params=None):
+    """Shared body for the shell-ticket endpoints."""
+    if _shell_uses_token_auth(node):
+        return jsonify({"error": SHELL_TOKEN_AUTH_MESSAGE, "token_auth": True}), 400
+    try:
+        session_id = _create_shell_session(node, term_path, ws_path, params)
+    except SnippetWriteError as e:
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        return jsonify({"error": f"Failed to open terminal session: {e}"}), 500
+    return jsonify(
+        {
+            "success": True,
+            "session_id": session_id,
+            "websocket_url": f"/shell-ws/{session_id}",
+        }
+    )
+
+
+@app.route("/api/node/<node>/shell-ticket", methods=["POST"])
+def api_node_shell_ticket(node):
+    """Open a root shell session on a node via termproxy."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    return _shell_session_response(
+        node,
+        f"/nodes/{node}/termproxy",
+        f"/nodes/{node}/vncwebsocket",
+    )
+
+
+@app.route("/api/vm/<node>/<vmid>/shell-ticket", methods=["POST"])
+def api_vm_shell_ticket(node, vmid):
+    """Open a guest terminal: LXC console, or a QEMU serial terminal."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    vm_type = "qemu"
+    try:
+        proxmox.nodes(node).qemu(vmid).status.current.get()
+    except Exception:
+        vm_type = "lxc"
+
+    params = None
+    if vm_type == "qemu":
+        try:
+            config = proxmox.nodes(node).qemu(vmid).config.get()
+        except Exception as e:
+            return jsonify({"error": f"Failed to read VM config: {e}"}), 500
+        serial = next(
+            (p for p in ("serial0", "serial1", "serial2", "serial3") if config.get(p)),
+            None,
+        )
+        if not serial:
+            return (
+                jsonify(
+                    {
+                        "error": (
+                            "This VM has no serial port, so it has no serial "
+                            "terminal. Add a serial port (e.g. serial0: socket) "
+                            "to the VM and configure a getty inside the guest, "
+                            "or use the graphical console instead."
+                        ),
+                        "no_serial": True,
+                    }
+                ),
+                400,
+            )
+        params = {"serial": serial}
+
+    return _shell_session_response(
+        node,
+        f"/nodes/{node}/{vm_type}/{vmid}/termproxy",
+        f"/nodes/{node}/{vm_type}/{vmid}/vncwebsocket",
+        params,
+    )
+
+
+@sock.route("/shell-ws/<session_id>")
+def shell_websocket_proxy(ws, session_id):
+    """Relay xterm.js traffic between the browser and a PVE termproxy socket."""
+    from urllib.parse import quote
+
+    with shell_sessions_lock:
+        session = shell_sessions.pop(session_id, None)
+    if not session:
+        ws.close(1008, "Invalid or expired session")
+        return
+
+    if time.time() - session["created_at"] > SHELL_SESSION_TIMEOUT:
+        ws.close(1008, "Invalid or expired session")
+        return
+
+    url = (
+        f"wss://{session['host']}:8006/api2/json{session['ws_path']}"
+        f"?port={session['port']}&vncticket={quote(session['ticket'], safe='')}"
+    )
+    sslopt = (
+        {}
+        if session["verify_ssl"]
+        else {"sslopt": {"cert_reqs": ssl.CERT_NONE, "check_hostname": False}}
+    )
+
+    proxmox_ws = None
+    try:
+        proxmox_ws = websocket.create_connection(
+            url,
+            timeout=30,
+            header=[f"Cookie: PVEAuthCookie={session['auth_ticket']}"],
+            **sslopt,
+        )
+        # termproxy's own handshake, done here so the ticket never reaches the
+        # browser. The node replies "OK" once the PTY is attached.
+        proxmox_ws.send(f"{session['user']}:{session['ticket']}\n")
+        first = proxmox_ws.recv()
+        if isinstance(first, (bytes, bytearray)):
+            first = first.decode("utf-8", errors="replace")
+        if not str(first).startswith("OK"):
+            ws.close(1011, "Terminal handshake rejected")
+            return
+
+        stop_event = threading.Event()
+
+        def relay_to_browser():
+            try:
+                proxmox_ws.settimeout(1.0)
+                while not stop_event.is_set():
+                    try:
+                        data = proxmox_ws.recv()
+                    except websocket.WebSocketTimeoutException:
+                        continue
+                    except Exception:
+                        break
+                    if not data:
+                        break
+                    if isinstance(data, (bytes, bytearray)):
+                        data = data.decode("utf-8", errors="replace")
+                    ws.send(data)
+            finally:
+                stop_event.set()
+
+        def relay_to_proxmox():
+            from simple_websocket import ConnectionClosed
+
+            try:
+                while not stop_event.is_set():
+                    try:
+                        data = ws.receive(timeout=30)
+                    except ConnectionClosed:
+                        break
+                    except TimeoutError:
+                        continue
+                    except Exception:
+                        break
+                    if data is None:
+                        continue
+                    if isinstance(data, (bytes, bytearray)):
+                        data = data.decode("utf-8", errors="replace")
+                    proxmox_ws.send(data)
+            finally:
+                stop_event.set()
+
+        browser_thread = threading.Thread(target=relay_to_browser, daemon=True)
+        proxmox_thread = threading.Thread(target=relay_to_proxmox, daemon=True)
+        browser_thread.start()
+        proxmox_thread.start()
+
+        while not stop_event.is_set():
+            time.sleep(0.1)
+
+    except Exception:
+        pass  # Connection error, silently close
+    finally:
+        if proxmox_ws:
+            try:
+                proxmox_ws.close()
+            except Exception:
+                pass
+
+
+@app.route("/node/<node>/shell")
+def node_shell(node):
+    """Terminal page for a node's root shell."""
+    if not get_proxmox_connection(node, auto_renew=True):
+        flash("Proxmox connection not available")
+        return redirect(url_for("index"))
+
+    return render_template(
+        "shell.html",
+        node=node,
+        vmid=None,
+        target_name=node,
+        subtitle="Node shell",
+        ticket_url=url_for("api_node_shell_ticket", node=node),
+        back_url=url_for("node_detail", node=node),
+        token_auth=_shell_uses_token_auth(node),
+        token_auth_message=SHELL_TOKEN_AUTH_MESSAGE,
+    )
+
+
+@app.route("/vm/<node>/<vmid>/shell")
+def vm_shell(node, vmid):
+    """Terminal page for an LXC console or a QEMU serial console."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        flash("Proxmox connection not available")
+        return redirect(url_for("index"))
+
+    vm_type = "qemu"
+    try:
+        config = proxmox.nodes(node).qemu(vmid).config.get()
+    except Exception:
+        vm_type = "lxc"
+        try:
+            config = proxmox.nodes(node).lxc(vmid).config.get()
+        except Exception as e:
+            flash(f"Error loading terminal: {e}")
+            return redirect(url_for("vm_detail", node=node, vmid=vmid))
+
+    name = config.get("name") or config.get("hostname") or f"VM {vmid}"
+    return render_template(
+        "shell.html",
+        node=node,
+        vmid=vmid,
+        target_name=name,
+        subtitle="Serial console" if vm_type == "qemu" else "Container console",
+        ticket_url=url_for("api_vm_shell_ticket", node=node, vmid=vmid),
+        back_url=url_for("vm_detail", node=node, vmid=vmid),
+        console_url=url_for("vm_console", node=node, vmid=vmid),
+        token_auth=_shell_uses_token_auth(node),
+        token_auth_message=SHELL_TOKEN_AUTH_MESSAGE,
+    )
+
+
 @app.route("/api/cloud-images")
 def api_cloud_images():
     """API endpoint to get available cloud images for template creation"""
@@ -5268,6 +8127,7 @@ def api_cloud_images():
                 "name": image_info["name"],
                 "description": image_info["description"],
                 "url": image_info["url"],
+                "firmware": cloud_image_firmware(image_info),
             }
         )
     return jsonify(images)
@@ -5307,12 +8167,364 @@ def api_delete_job(job_id):
 
 
 # =============================================================================
+# Activity feed: native Proxmox tasks and ProxUI jobs in one list
+# =============================================================================
+
+# UPID:node:pid:pstart:starttime:type:id:user:
+_UPID_RE = re.compile(
+    r"^UPID:([^:/]+):[0-9A-Fa-f]+:[0-9A-Fa-f]+:([0-9A-Fa-f]+):([^:/]+):([^:/]*):([^:/]+):$"
+)
+
+TASK_PROGRESS_PATTERNS = [
+    # migrate / move disk / full clone / import:
+    # "mirror-scsi0: transferred 1.4 GiB of 60.0 GiB (2.41%) in 5s"
+    re.compile(
+        r"(?:(?P<label>[\w.-]+): )?transferred (?P<done>.+?) of (?P<total>.+?)"
+        r" \((?P<pct>\d+(?:\.\d+)?)%\)"
+    ),
+    # vzdump: "INFO:  45% (18.0 GiB of 40.0 GiB) in 2m 3s, read: ..."
+    re.compile(r"INFO:\s+(?P<pct>\d+(?:\.\d+)?)% \((?P<done>.+?) of (?P<total>.+?)\)"),
+    # qmrestore (vma): "progress 45% (read 123 bytes, duration 10 sec)"
+    re.compile(r"progress (?P<pct>\d+(?:\.\d+)?)% \("),
+]
+
+# Running tasks whose logs are tailed for progress. An allowlist, because
+# long-lived tasks such as console proxies would otherwise cost a log read
+# on every poll for nothing.
+PROGRESS_TASK_TYPES = {
+    "qmigrate",
+    "vzmigrate",
+    "qmclone",
+    "vzclone",
+    "qmmove",
+    "move_volume",
+    "qmcreate",
+    "qmconfig",
+    "vzdump",
+    "qmrestore",
+    "vzrestore",
+    "download",
+    "imgcopy",
+}
+
+_task_progress_cache = {}  # upid -> {"offset": int, "progress": dict | None}
+_task_progress_lock = threading.Lock()
+
+_JOB_STATUS = {
+    "queued": "queued",
+    "running": "running",
+    "completed": "ok",
+    "failed": "failed",
+}
+
+
+def parse_task_progress(line):
+    """Return {"percent", "text"} for a progress line of a task log, else None."""
+    for pattern in TASK_PROGRESS_PATTERNS:
+        m = pattern.search(line)
+        if not m:
+            continue
+        g = m.groupdict()
+        pct = float(g["pct"])
+        text = f"{pct:.2f}%"
+        if g.get("done"):
+            text = f"{g['done']} of {g['total']} ({text})"
+        if g.get("label"):
+            text = f"{g['label']}: {text}"
+        return {"percent": pct, "text": text}
+    return None
+
+
+def _last_progress(lines):
+    for line in reversed(lines):
+        progress = parse_task_progress(line)
+        if progress:
+            return progress
+    return None
+
+
+def running_task_progress(proxmox, node, upid, page=5000, max_pages=10):
+    """Read the log lines added since the last call and return the latest progress.
+
+    Offsets are cached per UPID so a long migration log is read once, not on
+    every poll.
+    """
+    with _task_progress_lock:
+        entry = _task_progress_cache.setdefault(upid, {"offset": 0, "progress": None})
+        offset = entry["offset"]
+    progress = None
+    for _ in range(max_pages):
+        lines = proxmox.nodes(node).tasks(upid).log.get(start=offset, limit=page)
+        new = [l for l in (lines or []) if l.get("n", 0) > offset]
+        for item in new:
+            offset = item["n"]
+            parsed = parse_task_progress(item.get("t") or "")
+            if parsed:
+                progress = parsed
+        if len(lines or []) < page:
+            break
+    with _task_progress_lock:
+        entry["offset"] = offset
+        if progress:
+            entry["progress"] = progress
+        return entry["progress"]
+
+
+def _prune_progress_cache(keep):
+    with _task_progress_lock:
+        for upid in list(_task_progress_cache):
+            if upid not in keep:
+                del _task_progress_cache[upid]
+
+
+def _parse_upid(upid):
+    m = _UPID_RE.match(upid or "")
+    if not m:
+        return None
+    node, start_hex, task_type, task_id, user = m.groups()
+    return {
+        "upid": upid,
+        "node": node,
+        "starttime": int(start_hex, 16),
+        "type": task_type,
+        "id": task_id,
+        "user": user,
+    }
+
+
+def _exit_state(exitstatus):
+    exitstatus = exitstatus or ""
+    if exitstatus == "OK":
+        return "ok"
+    if exitstatus.startswith("WARNINGS"):
+        return "warning"
+    return "failed"
+
+
+def _pve_status(task):
+    if not task.get("endtime"):
+        return "running"
+    return _exit_state(task.get("status"))
+
+
+def _pve_item(task, progress=None, status=None):
+    task_id = str(task.get("id") or "")
+    task_type = task.get("type") or ""
+    is_guest = task_type.startswith(("qm", "vz"))
+    return {
+        "id": task.get("upid"),
+        "source": "pve",
+        "type": task_type,
+        "title": None,
+        "node": task.get("node"),
+        "vmid": task_id if is_guest and task_id.isdigit() else None,
+        "target": task_id or None,
+        "user": task.get("user"),
+        "status": status or _pve_status(task),
+        "status_text": task.get("status") or ("" if task.get("endtime") else "running"),
+        "progress": round(progress["percent"]) if progress else None,
+        "current_step": progress["text"] if progress else "",
+        "started_at": task.get("starttime"),
+        "ended_at": task.get("endtime"),
+        "children": [],
+    }
+
+
+def _iso_to_epoch(value):
+    if not value:
+        return None
+    try:
+        return int(datetime.fromisoformat(value).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def _job_item(job, children):
+    result = job.get("result") if isinstance(job.get("result"), dict) else {}
+    params = job.get("params") if isinstance(job.get("params"), dict) else {}
+    vmid = result.get("vmid") or params.get("target_vmid") or params.get("vmid")
+    return {
+        "id": job["id"],
+        "source": "proxui",
+        "type": job["type"],
+        "title": job["description"],
+        "node": result.get("node") or params.get("node") or params.get("target_node"),
+        "vmid": str(vmid) if vmid else None,
+        "target": None,
+        "user": None,
+        "status": _JOB_STATUS.get(job["status"], job["status"]),
+        "status_text": job["status"],
+        "progress": job.get("progress"),
+        "current_step": job.get("current_step") or "",
+        "started_at": _iso_to_epoch(job.get("started_at"))
+        or _iso_to_epoch(job.get("created_at")),
+        "ended_at": _iso_to_epoch(job.get("completed_at")),
+        "children": children,
+    }
+
+
+def _child_item(ref, pve_by_upid):
+    task = pve_by_upid.get(ref["upid"])
+    if task:
+        return _pve_item(task)
+    parsed = _parse_upid(ref["upid"]) or {"upid": ref["upid"], "node": ref["node"]}
+    # Not in the recent cluster list: status is only known on the detail page.
+    return _pve_item(parsed, status="unknown")
+
+
+def _activity_connection():
+    if not proxmox_nodes:
+        return None
+    return get_proxmox_connection(next(iter(proxmox_nodes)), auto_renew=True)
+
+
+@app.route("/api/activity")
+def api_activity():
+    """Native Proxmox tasks and ProxUI jobs as one list, newest first.
+
+    Tasks a job started are nested under it rather than listed twice.
+    """
+    limit = max(1, min(request.args.get("limit", 50, type=int), 500))
+    jobs = job_queue.get_all_jobs(limit=limit)
+
+    pve_tasks, error = [], None
+    proxmox = _activity_connection()
+    if proxmox:
+        try:
+            pve_tasks = proxmox.cluster.tasks.get() or []
+        except Exception as e:
+            error = f"Failed to retrieve Proxmox tasks: {e}"
+    else:
+        error = "No Proxmox connections available"
+
+    pve_by_upid = {t["upid"]: t for t in pve_tasks if t.get("upid")}
+    child_upids = {ref["upid"] for job in jobs for ref in job.get("upids", [])}
+
+    items = [
+        _job_item(job, [_child_item(ref, pve_by_upid) for ref in job["upids"]])
+        for job in jobs
+    ]
+    tailed = set()
+    for task in pve_tasks:
+        upid = task.get("upid")
+        if not upid or upid in child_upids:
+            continue
+        progress = None
+        if not task.get("endtime") and task.get("type") in PROGRESS_TASK_TYPES:
+            tailed.add(upid)
+            try:
+                progress = running_task_progress(proxmox, task.get("node"), upid)
+            except Exception as e:
+                print(f"Error reading task log {upid}: {e}")
+        items.append(_pve_item(task, progress))
+    _prune_progress_cache(tailed)
+
+    items.sort(key=lambda i: i["started_at"] or 0, reverse=True)
+    return jsonify({"items": items[:limit], "error": error})
+
+
+def _read_task_log(proxmox, node, upid, page=5000, max_lines=20000):
+    lines, offset = [], 0
+    while True:
+        chunk = proxmox.nodes(node).tasks(upid).log.get(start=offset, limit=page)
+        chunk = [l for l in (chunk or []) if l.get("n", 0) > offset]
+        if not chunk:
+            break
+        lines.extend(l.get("t", "") for l in chunk)
+        offset = chunk[-1]["n"]
+        if len(chunk) < page:
+            break
+    truncated = len(lines) > max_lines
+    return lines[-max_lines:], truncated
+
+
+def _task_detail(upid):
+    parsed = _parse_upid(upid)
+    if not parsed:
+        return None
+    node = parsed["node"]
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        raise RuntimeError("No Proxmox connection available")
+
+    status = proxmox.nodes(node).tasks(upid).status.get()
+    task = dict(parsed)
+    task.update({k: v for k, v in status.items() if k in ("type", "id", "user")})
+    # tasks/{upid}/status has no end time; the cluster list does for recent tasks.
+    try:
+        listed = next(
+            (t for t in proxmox.cluster.tasks.get() if t.get("upid") == upid), None
+        )
+    except Exception:
+        listed = None
+    running = status.get("status") == "running"
+    if listed:
+        task.update(listed)
+        state = None
+    elif running:
+        state = "running"
+    else:
+        task["status"] = status.get("exitstatus") or ""
+        state = _exit_state(task["status"])
+
+    log, truncated = _read_task_log(proxmox, node, upid)
+    item = _pve_item(task, _last_progress(log) if running else None, status=state)
+    item["log"] = log
+    item["log_truncated"] = truncated
+    return item
+
+
+@app.route("/api/activity/<path:item_id>")
+def api_activity_item(item_id):
+    """One activity item: a Proxmox task with its full log, or a ProxUI job
+    with its steps and child tasks."""
+    if item_id.startswith("UPID:"):
+        try:
+            item = _task_detail(item_id)
+        except Exception as e:
+            return jsonify({"error": f"Failed to load task: {e}"}), 500
+        if not item:
+            return jsonify({"error": "Invalid task ID"}), 400
+        return jsonify(item)
+
+    job = job_queue.get_job(item_id)
+    if not job:
+        return jsonify({"error": "Job not found"}), 404
+    pve_by_upid = {}
+    if job["upids"]:
+        proxmox = _activity_connection()
+        try:
+            if proxmox:
+                pve_by_upid = {
+                    t["upid"]: t for t in proxmox.cluster.tasks.get() if t.get("upid")
+                }
+        except Exception as e:
+            print(f"Error getting cluster tasks: {e}")
+    item = _job_item(job, [_child_item(ref, pve_by_upid) for ref in job["upids"]])
+    item.update(
+        steps=job["steps"],
+        error=job["error"],
+        result=job["result"],
+        created_at=_iso_to_epoch(job.get("created_at")),
+    )
+    return jsonify(item)
+
+
+@app.route("/tasks/<path:item_id>")
+def task_detail(item_id):
+    """Detail page for a Proxmox task (UPID) or a ProxUI job (job ID)."""
+    return render_template("task_detail.html", item_id=item_id)
+
+
+# =============================================================================
 # Cloud Template Creation with Background Jobs
 # =============================================================================
 
 
 def wait_for_task(proxmox, node, task_upid, job_id, timeout=600, poll_interval=3):
     """Wait for a Proxmox task to complete, updating job progress"""
+    if job_id and isinstance(task_upid, str):
+        job_queue.add_upid(job_id, node, task_upid)
     waited = 0
     while waited < timeout:
         try:
@@ -5331,6 +8543,35 @@ def wait_for_task(proxmox, node, task_upid, job_id, timeout=600, poll_interval=3
         waited += poll_interval
 
     return {"success": False, "error": "Task timed out"}
+
+
+def wait_for_vm_unlock(proxmox, node, vmid, job_id, timeout=120, poll_interval=2):
+    """Wait until a VM carries no ``lock`` in its status.
+
+    Proxmox holds a 'create' lock for a moment after the create task returns, and
+    the next config write is rejected with "VM is locked (create)" while it does.
+    """
+    waited = 0
+    last_lock = None
+    while waited < timeout:
+        try:
+            status = proxmox.nodes(node).qemu(vmid).status.current.get()
+            lock = status.get("lock", "")
+            if not lock:
+                return {"success": True}
+            if lock != last_lock:
+                last_lock = lock
+                job_queue.add_step(job_id, f"Waiting for VM lock to clear ({lock})...")
+        except Exception as e:
+            job_queue.add_step(job_id, f"Error checking VM lock: {e}")
+
+        time.sleep(poll_interval)
+        waited += poll_interval
+
+    return {
+        "success": False,
+        "error": f"VM {vmid} still locked ({last_lock}) after {timeout}s",
+    }
 
 
 def run_clone_job(
@@ -5379,6 +8620,49 @@ def run_clone_job(
         )
     except Exception as e:
         job_queue.set_failed(job_id, str(e))
+
+
+# LVM/ZFS/RBD can't hold 'import' volumes; only file-based storages can.
+IMPORT_CAPABLE_STORAGE_TYPES = {"dir", "nfs", "cifs", "cephfs", "btrfs"}
+
+
+def _enable_import_content(proxmox, node, storages, preferred, job_id):
+    """Add 'import' to the content types of a file-based storage on `node`.
+
+    Tries the target storage first, then 'local', then any other candidate.
+    Returns the storage name it enabled, or None.
+    """
+    candidates = [
+        s
+        for s in storages
+        if s.get("active", 0) == 1 and s.get("type") in IMPORT_CAPABLE_STORAGE_TYPES
+    ]
+    candidates.sort(
+        key=lambda s: (s.get("storage") != preferred, s.get("storage") != "local")
+    )
+    for s in candidates:
+        name = s.get("storage")
+        content = [c for c in (s.get("content") or "").split(",") if c]
+        joined = ",".join(content + ["import"])
+        try:
+            proxmox.storage(name).put(content=joined)
+        except Exception as api_err:
+            try:
+                rc, out, err = _ssh_run_root(
+                    node,
+                    f"pvesm set {shlex.quote(name)} --content {shlex.quote(joined)}",
+                )
+            except Exception:
+                rc, out, err = 1, "", ""
+            if rc != 0:
+                job_queue.add_step(
+                    job_id,
+                    f"Could not enable 'import' on '{name}': {(err or out or str(api_err))[-200:].strip()}",
+                )
+                continue
+        job_queue.add_step(job_id, f"Enabled 'import' content type on storage '{name}'")
+        return name
+    return None
 
 
 def run_cloud_template_job(job_id, node, params):
@@ -5452,31 +8736,23 @@ def run_cloud_template_job(job_id, node, params):
                 download_content_type = "import"
                 break
 
-        # If no 'import' storage, check if target storage supports images
         if not download_storage:
-            for s in storages:
-                if s.get("storage") == storage and s.get("active", 0) == 1:
-                    content = s.get("content", "").split(",")
-                    if "images" in content:
-                        download_storage = storage
-                        download_content_type = "import"  # Try import content type
-                        break
-
-        # Fallback: any storage with images content
-        if not download_storage:
-            for s in storages:
-                if s.get("active", 0) != 1:
-                    continue
-                content = s.get("content", "").split(",")
-                if "images" in content:
-                    download_storage = s.get("storage")
-                    download_content_type = "import"
-                    break
+            job_queue.add_step(
+                job_id,
+                "No storage has the 'import' content type; trying to enable it...",
+            )
+            download_storage = _enable_import_content(
+                proxmox, node, storages, storage, job_id
+            )
+            download_content_type = "import"
 
         if not download_storage:
             job_queue.set_failed(
                 job_id,
-                "No storage with 'import' or 'images' content type found. Proxmox 8.1+ required for cloud template import.",
+                "No storage with the 'import' content type, and it could not be enabled "
+                "on any file-based storage (dir/nfs/cifs/cephfs/btrfs). Enable it under "
+                "Datacenter > Storage > <storage> > Content, or run "
+                "'pvesm set local --content <existing>,import'. Proxmox 8.2+ required.",
             )
             return
 
@@ -5588,41 +8864,31 @@ def run_cloud_template_job(job_id, node, params):
             "vga": "qxl",  # SPICE display
             "agent": "enabled=1",
         }
+        if params.get("bios") == "ovmf":
+            vm_config["bios"] = "ovmf"
+            vm_config["machine"] = OVMF_MACHINE
+            vm_config["efidisk0"] = efidisk_spec(storage, params.get("secure_boot"))
 
         try:
             create_task = proxmox.nodes(node).qemu.create(**vm_config)
-
-            job_queue.add_step(
-                job_id,
-                f"VM create task started: {create_task}"
-            )
-
+            job_queue.add_step(job_id, f"VM create task started: {create_task}")
             if create_task:
                 result = wait_for_task(
-                    proxmox,
-                    node,
-                    create_task,
-                    job_id,
-                    timeout=120
+                    proxmox, node, create_task, job_id, timeout=300, poll_interval=2
                 )
-
                 if not result["success"]:
-                    job_queue.set_failed(
-                        job_id,
-                        f"Failed to create VM: {result['error']}"
-                    )
+                    job_queue.set_failed(job_id, f"VM create failed: {result['error']}")
                     return
-
-            job_queue.add_step(
-                job_id,
-                f"VM {vmid} created successfully"
-            )
-
+            job_queue.add_step(job_id, f"VM {vmid} created")
         except Exception as e:
-            job_queue.set_failed(
-                job_id,
-                f"Failed to create VM: {e}"
-            )
+            job_queue.set_failed(job_id, f"Failed to create VM: {e}")
+            return
+
+        # The 'create' lock can outlive the create task; the disk import below is
+        # rejected with "VM is locked (create)" while it is held.
+        result = wait_for_vm_unlock(proxmox, node, vmid, job_id)
+        if not result["success"]:
+            job_queue.set_failed(job_id, result["error"])
             return
 
         job_queue.update_job(job_id, progress=50)
@@ -5644,10 +8910,18 @@ def run_cloud_template_job(job_id, node, params):
             job_queue.add_step(job_id, f"Disk import task started: {import_task}")
 
             # Wait for import task to complete (can take several minutes for large images)
-            result = wait_for_task(proxmox, node, import_task, job_id, timeout=600)
-            if not result["success"]:
-                job_queue.set_failed(job_id, f"Disk import failed: {result['error']}")
-                return
+            if import_task:
+                result = wait_for_task(proxmox, node, import_task, job_id, timeout=600)
+                if not result["success"]:
+                    job_queue.set_failed(
+                        job_id, f"Disk import failed: {result['error']}"
+                    )
+                    return
+            else:
+                result = wait_for_vm_unlock(proxmox, node, vmid, job_id, timeout=600)
+                if not result["success"]:
+                    job_queue.set_failed(job_id, result["error"])
+                    return
             job_queue.add_step(job_id, "Disk imported successfully")
         except Exception as e:
             job_queue.set_failed(job_id, f"Failed to import disk: {e}")
@@ -5832,6 +9106,15 @@ def api_create_cloud_template(node):
 
         vmid = int(vmid)
 
+        bios = data.get("bios", "seabios")
+        if bios not in VM_BIOS_TYPES:
+            return jsonify({"error": f"Invalid BIOS type: {bios}"}), 400
+        if bios not in cloud_image_firmware(CLOUD_IMAGES[image_id]):
+            return (
+                jsonify({"error": f"Cloud image {image_id} cannot boot with {bios}"}),
+                400,
+            )
+
         # Prepare job parameters
         params = {
             "image_id": image_id,
@@ -5846,6 +9129,8 @@ def api_create_cloud_template(node):
             "ci_password": data.get("ci_password", ""),
             "ci_sshkeys": data.get("ci_sshkeys", ""),
             "ip_config": data.get("ip_config", "ip=dhcp,ip6=auto"),
+            "bios": bios,
+            "secure_boot": bool(data.get("secure_boot")),
         }
 
         # Create job
@@ -7225,6 +10510,55 @@ _CLOUD_INIT_KNOWN = (
 )
 
 
+_CRYPT_B64 = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+
+def _sha512_crypt(password: str, salt: str | None = None, rounds: int = 5000) -> str:
+    """Return a glibc-compatible SHA-512 crypt ($6$) hash.
+
+    Implemented on hashlib because the stdlib `crypt` module is gone in
+    Python 3.13; the format is what cloud-init's chpasswd `type: hash` expects.
+    """
+    if salt is None:
+        salt = "".join(secrets.choice(_CRYPT_B64) for _ in range(16))
+    pw = password.encode()
+    s = salt.encode()[:16]
+
+    b = hashlib.sha512(pw + s + pw).digest()
+    ctx = hashlib.sha512(pw + s)
+    ctx.update((b * (len(pw) // 64 + 1))[: len(pw)])
+    n = len(pw)
+    while n:
+        ctx.update(b if n & 1 else pw)
+        n >>= 1
+    a = ctx.digest()
+
+    dp = hashlib.sha512(pw * len(pw)).digest()
+    p = (dp * (len(pw) // 64 + 1))[: len(pw)]
+    ds = hashlib.sha512(s * (16 + a[0])).digest()
+    sb = ds[: len(s)]
+
+    c = a
+    for i in range(rounds):
+        h = hashlib.sha512(p if i & 1 else c)
+        if i % 3:
+            h.update(sb)
+        if i % 7:
+            h.update(p)
+        h.update(c if i & 1 else p)
+        c = h.digest()
+
+    order = [(i * 22 % 63, (i * 22 + 21) % 63, (i * 22 + 42) % 63) for i in range(21)]
+    out: list[str] = []
+    for x, y, z in order:
+        v = (c[x] << 16) | (c[y] << 8) | c[z]
+        out.extend(_CRYPT_B64[(v >> (6 * k)) & 0x3F] for k in range(4))
+    out.extend(_CRYPT_B64[(c[63] >> (6 * k)) & 0x3F] for k in range(2))
+
+    prefix = "$6$" if rounds == 5000 else f"$6$rounds={rounds}$"
+    return f"{prefix}{s.decode()}${''.join(out)}"
+
+
 def _validate_cloud_init_yaml(content: str) -> tuple[list, list]:
     """Return (errors, warnings) for cloud-init YAML content."""
     errors: list = []
@@ -7501,6 +10835,856 @@ def api_snippets_ssh_setup():
         return jsonify({"error": str(e)}), 400
     except Exception as e:
         return _proxmox_error_response(e)
+
+
+def _wait_apt_task(proxmox, node, upid, timeout=90, poll_interval=2):
+    """Poll a Proxmox task (e.g. an apt index refresh) until it stops. Returns True on success."""
+    waited = 0
+    while waited < timeout:
+        try:
+            status = proxmox.nodes(node).tasks(upid).status.get()
+            if status.get("status") == "stopped":
+                return status.get("exitstatus") == "OK"
+        except Exception:
+            pass
+        time.sleep(poll_interval)
+        waited += poll_interval
+    return False
+
+
+def _node_address_from_connection(proxmox, node: str) -> str | None:
+    """Return ``node``'s management address using a connection pinned by caller."""
+    try:
+        for entry in proxmox.cluster.status.get():
+            if (
+                entry.get("type") == "node"
+                and entry.get("name") == node
+                and entry.get("ip")
+            ):
+                return entry["ip"]
+    except Exception:
+        return None
+    return None
+
+
+@app.route("/api/node/<node>/apt/updates")
+def api_node_apt_updates(node):
+    """List pending apt updates for a node, optionally refreshing the index first."""
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    try:
+        if request.args.get("refresh") == "1":
+            upid = proxmox.nodes(node).apt.update.post()
+            _wait_apt_task(proxmox, node, upid)
+        updates = _dedupe_apt_updates(proxmox.nodes(node).apt.update.get())
+        return jsonify({"updates": updates})
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+def _ssh_stream_command(client, job_id, cmd):
+    """Run `cmd` on an open SSH client, streaming each stdout/stderr line into the
+    job log as it arrives. Returns the command's exit status."""
+    stdin, stdout, stderr = client.exec_command(f"bash -lc {shlex.quote(cmd)} 2>&1")
+    stdin.close()
+    for line in iter(stdout.readline, ""):
+        line = line.rstrip("\n")
+        if line:
+            job_queue.add_step(job_id, line)
+    return stdout.channel.recv_exit_status()
+
+
+def _check_reboot_required(client):
+    """Check an open-root SSH client's node for whether a reboot is needed.
+
+    /var/run/reboot-required is only ever written by update-notifier-common's
+    hook, which Proxmox hosts don't normally have installed — so a kernel
+    upgrade there never creates the file. Cross-check the running kernel
+    against the newest one actually installed (via /lib/modules), which works
+    regardless of that package's presence. Returns (reboot_required, packages).
+    """
+    _, check_stdout, _ = client.exec_command(
+        "test -f /var/run/reboot-required && echo YES || echo NO"
+    )
+    reboot_flag_file = (
+        check_stdout.read().decode("utf-8", errors="replace").strip() == "YES"
+    )
+
+    _, kernel_stdout, _ = client.exec_command("uname -r")
+    running_kernel = kernel_stdout.read().decode("utf-8", errors="replace").strip()
+
+    _, latest_stdout, _ = client.exec_command(
+        "ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1"
+    )
+    latest_kernel = latest_stdout.read().decode("utf-8", errors="replace").strip()
+    kernel_mismatch = bool(latest_kernel) and latest_kernel != running_kernel
+
+    reboot_packages = []
+    if reboot_flag_file:
+        _, pkgs_stdout, _ = client.exec_command(
+            "cat /var/run/reboot-required.pkgs 2>/dev/null"
+        )
+        reboot_packages = [
+            p.strip()
+            for p in pkgs_stdout.read().decode("utf-8", errors="replace").splitlines()
+            if p.strip()
+        ]
+    if kernel_mismatch:
+        reboot_packages.append(f"kernel ({running_kernel} -> {latest_kernel})")
+
+    return (reboot_flag_file or kernel_mismatch), reboot_packages
+
+
+# Last-known reboot-required status per node, so a full page reload of
+# /maintenance reflects the result of the last check/upgrade instead of
+# always coming up blank (the per-node SSH check is too slow to run on every
+# page render, so it's only refreshed by an upgrade job or an explicit check).
+_node_reboot_status = {}
+_node_reboot_status_lock = threading.Lock()
+
+
+def _set_node_reboot_status(node, reboot_required, reboot_packages):
+    with _node_reboot_status_lock:
+        _node_reboot_status[node] = {
+            "reboot_required": reboot_required,
+            "reboot_packages": reboot_packages,
+        }
+
+
+def _get_node_reboot_status(node):
+    with _node_reboot_status_lock:
+        return _node_reboot_status.get(
+            node, {"reboot_required": False, "reboot_packages": []}
+        )
+
+
+@app.route("/api/node/<node>/reboot-status")
+def api_node_reboot_status(node):
+    """Return the last-known reboot-required status, or run a fresh SSH check with ?refresh=1."""
+    if request.args.get("refresh") != "1":
+        return jsonify(_get_node_reboot_status(node))
+    try:
+        host = _node_address(node)
+        if not host:
+            return (
+                jsonify(
+                    {
+                        "error": f"Could not resolve {node}'s own address via cluster status."
+                    }
+                ),
+                502,
+            )
+        client = _ssh_connect_root(node, timeout=20, host=host)
+    except Exception as e:
+        return jsonify({"error": f"SSH connection failed: {e}"}), 502
+    try:
+        reboot_required, reboot_packages = _check_reboot_required(client)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+    finally:
+        client.close()
+    _set_node_reboot_status(node, reboot_required, reboot_packages)
+    return jsonify(
+        {"reboot_required": reboot_required, "reboot_packages": reboot_packages}
+    )
+
+
+def run_node_upgrade_job(job_id, node, host, proxmox):
+    """Background job: apt-get update && apt-get dist-upgrade on `node` over SSH,
+    streaming output into the job log, then autoremove/autoclean unused packages
+    (old kernels etc.), refresh Proxmox's own apt cache so the UI stops showing
+    stale counts, and check whether a reboot is required (e.g. new kernel)."""
+    job_queue.set_running(job_id)
+    try:
+        # ``host`` and ``proxmox`` are captured while the request is on the
+        # selected cluster. Do not re-read process-global cluster state here:
+        # users can switch clusters while this background job is starting.
+        job_queue.add_step(job_id, f"Connecting to {node} ({host}) via SSH...")
+        client = _ssh_connect_root(node, timeout=20, host=host)
+    except Exception as e:
+        job_queue.set_failed(job_id, f"SSH connection failed: {e}")
+        return
+
+    try:
+        # dist-upgrade (not plain upgrade) matches what Proxmox's own pveupgrade
+        # and PVE upgrade docs use — plain "upgrade" refuses to pull in the new
+        # dependencies a kernel/zfs/pve-stack bump needs and silently keeps
+        # those packages back instead of installing them.
+        upgrade_cmd = (
+            "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; "
+            "apt-get update && "
+            "apt-get -y "
+            "-o Dpkg::Options::=--force-confdef "
+            "-o Dpkg::Options::=--force-confold "
+            "dist-upgrade"
+        )
+        job_queue.add_step(
+            job_id,
+            "Running apt-get update && apt-get dist-upgrade (non-interactive)...",
+        )
+        rc = _ssh_stream_command(client, job_id, upgrade_cmd)
+        if rc != 0:
+            job_queue.set_failed(job_id, f"apt-get exited with status {rc}")
+            return
+
+        job_queue.add_step(job_id, "Removing unused packages (apt-get autoremove)...")
+        autoremove_cmd = (
+            "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; "
+            "apt-get -y autoremove"
+        )
+        rc_autoremove = _ssh_stream_command(client, job_id, autoremove_cmd)
+        if rc_autoremove != 0:
+            job_queue.add_step(
+                job_id,
+                f"apt-get autoremove exited with status {rc_autoremove} (continuing)",
+            )
+
+        job_queue.add_step(
+            job_id, "Cleaning downloaded package files (apt-get autoclean)..."
+        )
+        autoclean_cmd = (
+            "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; "
+            "apt-get -y autoclean"
+        )
+        rc_autoclean = _ssh_stream_command(client, job_id, autoclean_cmd)
+        if rc_autoclean != 0:
+            job_queue.add_step(
+                job_id,
+                f"apt-get autoclean exited with status {rc_autoclean} (continuing)",
+            )
+
+        job_queue.add_step(job_id, "Refreshing Proxmox's package index cache...")
+        try:
+            refresh_upid = proxmox.nodes(node).apt.update.post()
+            _wait_apt_task(proxmox, node, refresh_upid)
+        except Exception as e:
+            job_queue.add_step(job_id, f"Could not refresh Proxmox's apt cache: {e}")
+
+        job_queue.add_step(job_id, "Checking whether a reboot is required...")
+        reboot_required, reboot_packages = _check_reboot_required(client)
+        _set_node_reboot_status(node, reboot_required, reboot_packages)
+
+        if reboot_required:
+            job_queue.add_step(job_id, "Reboot required to apply installed updates.")
+        else:
+            job_queue.add_step(job_id, "No reboot required.")
+
+        job_queue.set_completed(
+            job_id,
+            result={
+                "node": node,
+                "reboot_required": reboot_required,
+                "reboot_packages": reboot_packages,
+            },
+        )
+    except Exception as e:
+        job_queue.set_failed(job_id, str(e))
+    finally:
+        client.close()
+
+
+@app.route("/api/node/<node>/apt/upgrade", methods=["POST"])
+def api_node_apt_upgrade(node):
+    """Start a background job that non-interactively applies pending apt updates on a node."""
+    if DEMO_MODE:
+        return jsonify({"error": "Applying updates is disabled in demo mode"}), 403
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    host = _node_address_from_connection(proxmox, node)
+    if not host:
+        return (
+            jsonify(
+                {"error": f"Could not resolve {node}'s own address via cluster status."}
+            ),
+            502,
+        )
+
+    job_params = {"node": node, "cluster_id": current_cluster_id}
+    job_id, created = job_queue.create_unique_job(
+        job_type="node_apt_upgrade",
+        description=f"Apply updates on {node}",
+        params=job_params,
+    )
+    if not created:
+        return jsonify({"success": True, "job_id": job_id, "existing": True})
+    thread = threading.Thread(
+        target=run_node_upgrade_job, args=(job_id, node, host, proxmox), daemon=True
+    )
+    thread.start()
+    return jsonify({"success": True, "job_id": job_id})
+
+
+@app.route("/api/node/<node>/reboot", methods=["POST"])
+def api_node_reboot(node):
+    """Reboot a node's host (not a guest) via the Proxmox API."""
+    if DEMO_MODE:
+        return jsonify({"error": "Node reboot is disabled in demo mode"}), 403
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    try:
+        proxmox.nodes(node).status.post(command="reboot")
+        return jsonify({"success": True, "message": f"Reboot command sent to {node}."})
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/backups")
+def api_backups():
+    """Re-read backup jobs, storages and stored backups without a page reload."""
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        jobs = sorted(proxmox.cluster.backup.get(), key=lambda j: j.get("id", ""))
+        resources = [
+            r for r in proxmox.cluster.resources.get(type="vm") if r.get("vmid")
+        ]
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    storages = _backup_storages(proxmox)
+    backup_items = _apply_real_sizes(storages, _collect_backups(storages))
+    return jsonify(
+        {
+            "jobs": jobs,
+            "storages": storages,
+            "guests": _group_backups_by_guest(backup_items, resources),
+        }
+    )
+
+
+def _job_vmids(proxmox, job):
+    """Resolve a backup job's guest selection (explicit list, pool, or all) to VMIDs."""
+    excluded = {
+        int(v) for v in str(job.get("exclude", "")).split(",") if v.strip().isdigit()
+    }
+    if job.get("vmid"):
+        return [
+            int(v)
+            for v in str(job["vmid"]).split(",")
+            if v.strip().isdigit() and int(v) not in excluded
+        ]
+    if job.get("pool"):
+        members = proxmox.pools(job["pool"]).get().get("members", [])
+        return [
+            int(m["vmid"])
+            for m in members
+            if m.get("vmid") and int(m["vmid"]) not in excluded
+        ]
+    if job.get("all"):
+        return [
+            int(r["vmid"])
+            for r in proxmox.cluster.resources.get(type="vm")
+            if r.get("vmid")
+            and not r.get("template")
+            and int(r["vmid"]) not in excluded
+        ]
+    return []
+
+
+def _vzdump_params(storage, mode, compress, extra=None):
+    """Build vzdump POST parameters, dropping any the caller left unset."""
+    params = {"storage": storage, "mode": mode or "snapshot"}
+    if compress:
+        params["compress"] = compress
+    params.update(extra or {})
+    return params
+
+
+@app.route("/api/backups/job/<job_id>/toggle", methods=["POST"])
+def api_backup_job_toggle(job_id):
+    """Enable or disable a scheduled backup job."""
+    if DEMO_MODE:
+        return jsonify({"error": "Changing backup jobs is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    enabled = 1 if (request.get_json(silent=True) or {}).get("enabled") else 0
+    try:
+        proxmox.cluster.backup(job_id).put(enabled=enabled)
+        return jsonify(
+            {
+                "success": True,
+                "enabled": enabled,
+                "message": f"Backup job {job_id} {'enabled' if enabled else 'disabled'}.",
+            }
+        )
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/backups/job/<job_id>/run", methods=["POST"])
+def api_backup_job_run(job_id):
+    """Run a scheduled backup job immediately.
+
+    Proxmox has no "run this job now" API, so the job's settings are replayed as
+    a vzdump per node that actually owns the selected guests.
+    """
+    if DEMO_MODE:
+        return jsonify({"error": "Running backups is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+
+    try:
+        job = next(
+            (j for j in proxmox.cluster.backup.get() if j.get("id") == job_id), None
+        )
+        if not job:
+            return jsonify({"error": f"Backup job {job_id} not found"}), 404
+        vmids = set(_job_vmids(proxmox, job))
+        if not vmids:
+            return jsonify({"error": "Job selects no guests"}), 400
+
+        by_node = defaultdict(list)
+        for r in proxmox.cluster.resources.get(type="vm"):
+            if r.get("vmid") and int(r["vmid"]) in vmids:
+                by_node[r["node"]].append(int(r["vmid"]))
+        if not by_node:
+            return jsonify({"error": "None of the job's guests exist"}), 400
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    started, failed = [], []
+    for node, node_vmids in sorted(by_node.items()):
+        node_proxmox = get_proxmox_connection(node, auto_renew=True)
+        if not node_proxmox:
+            failed.append(f"{node}: no connection")
+            continue
+        params = _vzdump_params(
+            job.get("storage"),
+            job.get("mode"),
+            job.get("compress"),
+            {"vmid": ",".join(str(v) for v in sorted(node_vmids))},
+        )
+        if job.get("notes-template"):
+            params["notes-template"] = job["notes-template"]
+        try:
+            upid = node_proxmox.nodes(node).vzdump.post(**params)
+            started.append({"node": node, "upid": upid, "vmids": sorted(node_vmids)})
+        except Exception as e:
+            failed.append(f"{node}: {e}")
+
+    if not started:
+        return jsonify({"error": "; ".join(failed) or "Failed to start backup"}), 500
+    return jsonify(
+        {
+            "success": True,
+            "started": started,
+            "failed": failed,
+            "message": f"Backup started for {len(vmids)} guest(s) on "
+            f"{len(started)} node(s).",
+        }
+    )
+
+
+@app.route("/api/backups/guest/<int:vmid>/run", methods=["POST"])
+def api_backup_guest_run(vmid):
+    """Back up a single guest now."""
+    if DEMO_MODE:
+        return jsonify({"error": "Running backups is disabled in demo mode"}), 403
+    data = request.get_json(silent=True) or {}
+    storage = data.get("storage")
+    if not storage:
+        return jsonify({"error": "storage is required"}), 400
+
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        guest = next(
+            (
+                r
+                for r in proxmox.cluster.resources.get(type="vm")
+                if r.get("vmid") and int(r["vmid"]) == vmid
+            ),
+            None,
+        )
+    except Exception as e:
+        return _proxmox_error_response(e)
+    if not guest:
+        return jsonify({"error": f"Guest {vmid} not found"}), 404
+
+    node = guest["node"]
+    node_proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not node_proxmox:
+        return jsonify({"error": f"No connection to {node}"}), 404
+    # remove=0 so a one-off backup never triggers the storage's prune rules.
+    params = _vzdump_params(
+        storage,
+        data.get("mode"),
+        data.get("compress"),
+        {"vmid": vmid, "remove": 0},
+    )
+    try:
+        upid = node_proxmox.nodes(node).vzdump.post(**params)
+        return jsonify(
+            {
+                "success": True,
+                "upid": upid,
+                "node": node,
+                "message": f"Backup of {vmid} started on {node}.",
+            }
+        )
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/backups/content", methods=["DELETE"])
+def api_backup_delete():
+    """Delete one stored backup volume."""
+    if DEMO_MODE:
+        return jsonify({"error": "Deleting backups is disabled in demo mode"}), 403
+    data = request.get_json(silent=True) or {}
+    volid, node = data.get("volid"), data.get("node")
+    if not volid or not node:
+        return jsonify({"error": "volid and node are required"}), 400
+
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+    storage = volid.split(":", 1)[0]
+    try:
+        proxmox.nodes(node).storage(storage).content(volid).delete()
+        return jsonify({"success": True, "message": f"Deleted {volid}."})
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/backups/content/config")
+def api_backup_content_config():
+    """Return the guest configuration captured inside one backup."""
+    volid = request.args.get("volid")
+    node = request.args.get("node")
+    if not volid or not node:
+        return jsonify({"error": "volid and node are required"}), 400
+
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": f"No connection to {node}"}), 404
+    try:
+        config = proxmox.nodes(node).vzdump.extractconfig.get(volume=volid)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"volid": volid, "config": config or ""})
+
+
+_VZDUMP_ARCHIVE_RE = re.compile(r"vzdump-(qemu|lxc|openvz)-(\d+)-")
+_PBS_SNAPSHOT_RE = re.compile(r"^backup/(vm|ct)/(\d+)/")
+
+
+def _parse_backup_volid(volid):
+    """Split a backup volume id into (storage, guest type, source VMID).
+
+    Two shapes reach here. A file archive carries the guest type in the vzdump
+    filename (``local:backup/vzdump-qemu-100-...vma.zst``); a Proxmox Backup
+    Server snapshot has no such filename and encodes it in the path instead
+    (``lan-pbs:backup/ct/201/2026-07-12T06:00:09Z``).
+    """
+    if not isinstance(volid, str) or ":" not in volid:
+        raise ValueError(f"'{volid}' is not a backup volume id")
+    storage, path = volid.split(":", 1)
+    if not storage or not path:
+        raise ValueError(f"'{volid}' is not a backup volume id")
+
+    match = _VZDUMP_ARCHIVE_RE.search(path)
+    if match:
+        kind, vmid = match.group(1), match.group(2)
+        return storage, "qemu" if kind == "qemu" else "lxc", int(vmid)
+
+    match = _PBS_SNAPSHOT_RE.match(path)
+    if match:
+        return storage, "qemu" if match.group(1) == "vm" else "lxc", int(match.group(2))
+
+    raise ValueError(f"Cannot determine the guest type of '{volid}'")
+
+
+def _restore_params(
+    guest_type, volid, vmid, storage=None, force=False, start=False, unique=False
+):
+    """Build the create-from-archive parameters for one guest type.
+
+    A restore is a create call, and the two guest types disagree on how the
+    archive is named: POST /nodes/{node}/qemu takes it as ``archive``, while
+    POST /nodes/{node}/lxc has no ``archive`` parameter at all and reuses the
+    required ``ostemplate`` together with ``restore=1``.
+    """
+    params = {"vmid": int(vmid)}
+    if guest_type == "qemu":
+        params["archive"] = volid
+    else:
+        params["ostemplate"] = volid
+        params["restore"] = 1
+    if storage:
+        params["storage"] = storage
+    if force:
+        params["force"] = 1
+    if unique:
+        params["unique"] = 1
+    if start:
+        params["start"] = 1
+    return params
+
+
+@app.route("/api/backups/restore", methods=["POST"])
+def api_backup_restore():
+    """Restore a stored backup into a guest, optionally overwriting an existing one."""
+    if DEMO_MODE:
+        return jsonify({"error": "Restoring backups is disabled in demo mode"}), 403
+    data = request.get_json(silent=True) or {}
+    volid = (data.get("volid") or "").strip()
+    node = (data.get("node") or "").strip()
+    if not volid or not node:
+        return jsonify({"error": "volid and node are required"}), 400
+
+    try:
+        _, guest_type, source_vmid = _parse_backup_volid(volid)
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    try:
+        vmid = int(data["vmid"]) if str(data.get("vmid", "")).strip() else source_vmid
+    except (TypeError, ValueError):
+        return jsonify({"error": "vmid must be a number"}), 400
+    if vmid < 100:
+        return jsonify({"error": "VMID must be >= 100"}), 400
+
+    # Overwriting is destructive, so it is never inferred: the caller has to ask
+    # for it *and* name the VMID it expects to lose.
+    force = data.get("force") is True
+    if force and str(data.get("confirm_vmid", "")).strip() != str(vmid):
+        return (
+            jsonify({"error": f"Overwriting VMID {vmid} must be confirmed explicitly"}),
+            400,
+        )
+
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    params = _restore_params(
+        guest_type,
+        volid,
+        vmid,
+        storage=(data.get("storage") or "").strip() or None,
+        force=force,
+        start=data.get("start") is True,
+        unique=data.get("unique") is True,
+    )
+    endpoint = (
+        proxmox.nodes(node).qemu if guest_type == "qemu" else proxmox.nodes(node).lxc
+    )
+    try:
+        upid = endpoint.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+    return jsonify(
+        {
+            "success": True,
+            "upid": upid,
+            "node": node,
+            "vmid": vmid,
+            "type": guest_type,
+            "message": f"Restore into {vmid} started on {node}.",
+        }
+    )
+
+
+@app.route("/api/backups/guest/<int:vmid>")
+def api_backup_guest(vmid):
+    """Backups stored for a single guest, for the VM/container detail page."""
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+
+    storages = _backup_storages(proxmox)
+    items = []
+    for s in storages:
+        node_proxmox = get_proxmox_connection(s["node"], auto_renew=True)
+        if not node_proxmox:
+            s["error"] = f"No connection to {s['node']}"
+            continue
+        try:
+            found = (
+                node_proxmox.nodes(s["node"])
+                .storage(s["storage"])
+                .content.get(content="backup", vmid=vmid)
+            )
+        except Exception as e:
+            s["error"] = str(e)
+            continue
+        items.extend(_backup_item(i, s["storage"], s["node"]) for i in found)
+    items.sort(key=lambda b: b.get("ctime") or 0, reverse=True)
+
+    # Per-storage rollup: a guest is often backed up to more than one target and
+    # "when was it last backed up" has a different answer on each.
+    by_storage = {}
+    for b in items:
+        row = by_storage.setdefault(
+            b["storage"], {"storage": b["storage"], "count": 0, "size": 0, "latest": 0}
+        )
+        row["count"] += 1
+        row["size"] += b["size"] or 0
+        row["latest"] = max(row["latest"], b["ctime"] or 0)
+
+    return jsonify(
+        {
+            "vmid": vmid,
+            "backups": items,
+            "by_storage": sorted(by_storage.values(), key=lambda r: r["storage"]),
+            "count": len(items),
+            "latest": max((b["ctime"] or 0 for b in items), default=0),
+            "storages": [
+                {"storage": s["storage"], "node": s["node"], "type": s["type"]}
+                for s in storages
+                if not s.get("error")
+            ],
+        }
+    )
+
+
+def _csv_vmids(value):
+    """Normalise a VMID selection (list or comma string) to a sorted csv string."""
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(v) for v in value]
+    else:
+        parts = str(value or "").replace(" ", "").split(",")
+    vmids = sorted({int(x) for x in parts if x.strip()})
+    return ",".join(str(v) for v in vmids)
+
+
+def _job_payload(data):
+    """Translate the job form into vzdump job parameters.
+
+    The guest selection is mutually exclusive in Proxmox: a job selects either
+    an explicit VMID list, a pool, or everything — and only the last form
+    accepts an exclusion list.
+    """
+    schedule = (data.get("schedule") or "").strip()
+    storage = (data.get("storage") or "").strip()
+    if not schedule:
+        raise ValueError("schedule is required")
+    if not storage:
+        raise ValueError("storage is required")
+
+    params = {
+        "schedule": schedule,
+        "storage": storage,
+        "mode": data.get("mode") or "snapshot",
+        "enabled": 1 if data.get("enabled", True) else 0,
+    }
+
+    selection = data.get("selection") or "vmid"
+    if selection == "all":
+        params["all"] = 1
+        exclude = _csv_vmids(data.get("exclude"))
+        if exclude:
+            params["exclude"] = exclude
+    elif selection == "pool":
+        if not data.get("pool"):
+            raise ValueError("pool is required")
+        params["pool"] = data["pool"]
+    else:
+        vmids = _csv_vmids(data.get("vmid"))
+        if not vmids:
+            raise ValueError("select at least one guest")
+        params["vmid"] = vmids
+
+    for key in ("compress", "notes-template", "mailnotification", "mailto"):
+        if data.get(key):
+            params[key] = data[key]
+
+    keep = str(data.get("keep-last") or "").strip()
+    if keep:
+        try:
+            params["prune-backups"] = f"keep-last={int(keep)}"
+        except ValueError:
+            raise ValueError("keep-last must be a number")
+    return params
+
+
+# Properties a job may carry that the form can clear again; on an update they
+# have to be deleted explicitly, since a PUT without them leaves them in place.
+_JOB_CLEARABLE = (
+    "vmid",
+    "pool",
+    "all",
+    "exclude",
+    "compress",
+    "notes-template",
+    "mailto",
+    "prune-backups",
+)
+
+
+@app.route("/api/backups/job", methods=["POST"])
+def api_backup_job_create():
+    """Create a scheduled backup job."""
+    if DEMO_MODE:
+        return jsonify({"error": "Creating backup jobs is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        params = _job_payload(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+    try:
+        proxmox.cluster.backup.post(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": "Backup job created."})
+
+
+@app.route("/api/backups/job/<job_id>", methods=["PUT"])
+def api_backup_job_update(job_id):
+    """Replace a scheduled backup job's settings."""
+    if DEMO_MODE:
+        return jsonify({"error": "Changing backup jobs is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        params = _job_payload(request.get_json(silent=True) or {})
+    except ValueError as e:
+        return jsonify({"error": str(e)}), 400
+
+    try:
+        job = next(
+            (j for j in proxmox.cluster.backup.get() if j.get("id") == job_id), None
+        )
+    except Exception as e:
+        return _proxmox_error_response(e)
+    if not job:
+        return jsonify({"error": f"Backup job {job_id} not found"}), 404
+
+    stale = [k for k in _JOB_CLEARABLE if k in job and k not in params]
+    if stale:
+        params["delete"] = ",".join(stale)
+    try:
+        proxmox.cluster.backup(job_id).put(**params)
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Backup job {job_id} updated."})
+
+
+@app.route("/api/backups/job/<job_id>", methods=["DELETE"])
+def api_backup_job_delete(job_id):
+    """Delete a scheduled backup job. Stored backups are left untouched."""
+    if DEMO_MODE:
+        return jsonify({"error": "Deleting backup jobs is disabled in demo mode"}), 403
+    proxmox = _any_proxmox()
+    if not proxmox:
+        return jsonify({"error": "No Proxmox connection"}), 404
+    try:
+        proxmox.cluster.backup(job_id).delete()
+    except Exception as e:
+        return _proxmox_error_response(e)
+    return jsonify({"success": True, "message": f"Backup job {job_id} deleted."})
 
 
 def _any_proxmox():
@@ -7807,6 +11991,16 @@ def api_vm_cloudinit_validate(node, vmid):
     return jsonify({"valid": len(errors) == 0, "errors": errors, "warnings": warnings})
 
 
+@app.route("/api/cloudinit/hash-password", methods=["POST"])
+def api_cloudinit_hash_password():
+    """Hash a password for a cloud-init chpasswd `type: hash` entry."""
+    data = request.get_json() or {}
+    password = data.get("password") or ""
+    if not password:
+        return jsonify({"error": "password is required"}), 400
+    return jsonify({"hash": _sha512_crypt(password)})
+
+
 @app.route("/api/vm/<node>/<vmid>/cloudinit/snippet", methods=["POST"])
 def api_vm_cloudinit_snippet_save(node, vmid):
     """Save a cloud-init snippet to storage and attach it to the VM via cicustom."""
@@ -7942,6 +12136,146 @@ def api_vm_agent(node, vmid):
         return _proxmox_error_response(e)
 
 
+@app.route("/api/vm/<node>/<vmid>/bios", methods=["PUT"])
+def api_vm_bios(node, vmid):
+    """Switch a VM or template between SeaBIOS and OVMF.
+
+    Requires a stopped guest: firmware only changes on a cold boot, and on a
+    running VM the efidisk0 changes would be left pending.
+    """
+    data = request.get_json(silent=True) or {}
+    bios = data.get("bios")
+    if bios not in VM_BIOS_TYPES:
+        return (
+            jsonify({"error": f"bios must be one of {', '.join(VM_BIOS_TYPES)}"}),
+            400,
+        )
+
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    try:
+        vm = proxmox.nodes(node).qemu(vmid)
+        if vm.status.current.get().get("status") != "stopped":
+            return jsonify({"error": "Stop the VM before changing its BIOS"}), 409
+        config = vm.config.get()
+        efidisk = config.get("efidisk0")
+
+        if bios == "ovmf":
+            params = {"bios": "ovmf"}
+            if not efidisk:
+                storage = data.get("storage")
+                if not storage:
+                    return (
+                        jsonify(
+                            {"error": "storage is required to create the EFI disk"}
+                        ),
+                        400,
+                    )
+                params["efidisk0"] = efidisk_spec(
+                    storage, bool(data.get("secure_boot"))
+                )
+            vm.config.put(**params)
+            return jsonify(
+                {
+                    "success": True,
+                    "message": "BIOS set to OVMF (UEFI)"
+                    + ("." if efidisk else " and EFI disk created."),
+                }
+            )
+
+        if not efidisk or not data.get("remove_efidisk"):
+            vm.config.put(delete="bios")
+            note = " The EFI disk was kept." if efidisk else ""
+            return jsonify({"success": True, "message": f"BIOS set to SeaBIOS.{note}"})
+
+        # Deleting efidisk0 only detaches it to unusedN; deleting that entry
+        # frees the volume (PVE refuses if a snapshot or linked clone uses it).
+        volid = efidisk.split(",", 1)[0]
+        vm.config.put(delete="bios,efidisk0")
+        config = vm.config.get()
+        unused = next(
+            (
+                k
+                for k, v in config.items()
+                if re.match(r"^unused\d+$", k) and str(v).split(",", 1)[0] == volid
+            ),
+            None,
+        )
+        if not unused:
+            return jsonify(
+                {
+                    "success": True,
+                    "message": (
+                        "BIOS set to SeaBIOS and the EFI disk detached. Its volume "
+                        f"{volid} is still referenced (snapshot?) and was kept."
+                    ),
+                }
+            )
+        try:
+            vm.config.put(delete=unused)
+        except Exception as e:
+            return jsonify(
+                {
+                    "success": True,
+                    "message": (
+                        "BIOS set to SeaBIOS and the EFI disk detached, but deleting "
+                        f"{volid} failed; it is kept as {unused}: {e}"
+                    ),
+                }
+            )
+        return jsonify(
+            {"success": True, "message": "BIOS set to SeaBIOS and EFI disk deleted."}
+        )
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
+@app.route("/api/vm/<node>/<vmid>/machine", methods=["PUT"])
+def api_vm_machine(node, vmid):
+    """Switch a VM or template between the i440fx and q35 machine types.
+
+    A pinned version (pc-q35-9.2+pve0) is dropped so the guest gets the latest
+    one; other options (viommu, enable-s3, ...) are kept.
+    """
+    data = request.get_json(silent=True) or {}
+    family = data.get("machine")
+    if family not in VM_MACHINE_TYPES:
+        return (
+            jsonify({"error": f"machine must be one of {', '.join(VM_MACHINE_TYPES)}"}),
+            400,
+        )
+
+    proxmox = get_proxmox_connection(node, auto_renew=True)
+    if not proxmox:
+        return jsonify({"error": "Node not found"}), 404
+
+    try:
+        vm = proxmox.nodes(node).qemu(vmid)
+        if vm.status.current.get().get("status") != "stopped":
+            return (
+                jsonify({"error": "Stop the VM before changing its machine type"}),
+                409,
+            )
+        current = vm.config.get().get("machine")
+        if machine_family(current) == family:
+            return jsonify(
+                {"success": True, "message": f"Machine type is already {family}."}
+            )
+
+        opts = split_machine(current)[1]
+        if family == "q35":
+            vm.config.put(machine=",".join(["q35"] + opts))
+        elif opts:
+            vm.config.put(machine=",".join(["pc"] + opts))
+        else:
+            vm.config.put(delete="machine")
+        return jsonify({"success": True, "message": f"Machine type set to {family}."})
+    except Exception as e:
+        return _proxmox_error_response(e)
+
+
 def _node_address(node: str) -> str | None:
     """Real management address of a specific cluster node, for node-local commands.
 
@@ -7952,17 +12286,7 @@ def _node_address(node: str) -> str | None:
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
         return None
-    try:
-        for entry in proxmox.cluster.status.get():
-            if (
-                entry.get("type") == "node"
-                and entry.get("name") == node
-                and entry.get("ip")
-            ):
-                return entry["ip"]
-    except Exception:
-        return None
-    return None
+    return _node_address_from_connection(proxmox, node)
 
 
 def _reset_lxc_root_password(node: str, vmid: str, password: str) -> str:
