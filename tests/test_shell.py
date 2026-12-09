@@ -125,7 +125,7 @@ class TestNodeShellTicket(ShellTestCase):
 
         r = self.client.post("/api/node/pve-a/shell-ticket")
         self.assertEqual(r.status_code, 404)
-        self.assertEqual(r.get_json()["error"], "Node not found")
+        self.assertEqual(r.get_json()["error"], "找不到节点")
 
     @patch("app.requests.post")
     def test_node_without_connection_metadata_is_reported(self, mock_post):
@@ -144,8 +144,8 @@ class TestNodeShellTicket(ShellTestCase):
         self.assertEqual(r.status_code, 400)
         data = r.get_json()
         self.assertTrue(data["token_auth"])
-        self.assertIn("API token", data["error"])
-        self.assertIn("username/password", data["error"])
+        self.assertIn("API 令牌", data["error"])
+        self.assertIn("用户名和密码", data["error"])
         mock_post.assert_not_called()
         with app.shell_sessions_lock:
             self.assertEqual(app.shell_sessions, {})
@@ -248,7 +248,7 @@ class TestShellPages(ShellTestCase):
         self.assertEqual(r.status_code, 200)
         body = r.get_data(as_text=True)
         self.assertIn("/api/vm/pve-a/101/shell-ticket", body)
-        self.assertIn("Serial console", body)
+        self.assertIn("串口控制台", body)
 
 
 class TestShellSessionCleanup(ShellTestCase):

@@ -5,21 +5,21 @@
 <div class="card-x mt-3" x-data="firewallPanel('{{ fw_scope }}', '{{ node|default('') }}', '{{ vmid|default('') }}'{% if fw_group_expr %}, {{ fw_group_expr }}{% endif %})" x-cloak>
     <div class="cx-head">
         <i class="bi bi-shield-lock" style="color:var(--accent)"></i>
-        <span class="cx-title" x-text="scope === 'group' ? 'Rules of ' + group : 'Firewall'"></span>
+        <span class="cx-title" x-text="scope === 'group' ? '规则：' + group : '防火墙'"></span>
         <template x-if="loaded && scope !== 'group'">
             <span class="pill ms-2" :class="enabled ? 'ok' : 'stop'">
-                <span class="d"></span><span x-text="enabled ? 'Enabled' : 'Disabled'"></span>
+                <span class="d"></span><span x-text="enabled ? '已启用' : '已禁用'"></span>
             </span>
         </template>
-        <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="Refresh firewall">
+        <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="刷新防火墙">
             <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
         </button>
         <button class="btn-x sm" @click="askToggle()" :disabled="busy || !loaded" x-show="scope !== 'group'">
             <i class="bi" :class="enabled ? 'bi-shield-x' : 'bi-shield-check'"></i>
-            <span x-text="enabled ? 'Disable' : 'Enable'"></span>
+            <span x-text="enabled ? '禁用' : '启用'"></span>
         </button>
         <button class="btn-x sm primary" @click="openRule(null)" :disabled="busy || !loaded">
-            <i class="bi bi-plus-lg"></i> Add rule
+            <i class="bi bi-plus-lg"></i> 添加规则
         </button>
     </div>
     <div class="cx-body tight">
@@ -29,31 +29,31 @@
 
         <template x-if="loaded && scope !== 'cluster' && clusterEnabled === false">
             <div class="alert alert-warning py-2 small m-3 mb-0">
-                <i class="bi bi-exclamation-triangle"></i> <strong>Datacenter firewall is off.</strong>
-                Rules here are not applied until the firewall is enabled at datacenter level
-                (<a href="{{ url_for('firewall') }}">Firewall page</a>).
+                <i class="bi bi-exclamation-triangle"></i> <strong>数据中心防火墙已关闭。</strong>
+                启用数据中心防火墙后，此处的规则才会生效。详见
+                (<a href="{{ url_for('firewall') }}">防火墙页面</a>)。
             </div>
         </template>
         <template x-if="loaded && scope === 'guest' && enabled && !nics.some(n => n.firewall)">
             <div class="alert alert-warning py-2 small m-3 mb-0">
-                <i class="bi bi-exclamation-triangle"></i> <strong>No network interface has the firewall flag.</strong>
-                Guest rules only apply to NICs with <code>firewall=1</code>; turn it on per interface in the
-                <a href="{{ url_for('vm_edit', node=node, vmid=vmid) if fw_scope == 'guest' else '#' }}#network">Network section of the edit page</a>.
+                <i class="bi bi-exclamation-triangle"></i> <strong>所有网络接口均未启用防火墙。</strong>
+                虚拟机或容器的防火墙规则仅应用于设置了 <code>firewall=1</code> 的网卡。请在
+                <a href="{{ url_for('vm_edit', node=node, vmid=vmid) if fw_scope == 'guest' else '#' }}#network">编辑页的网络部分</a>逐个启用。
             </div>
         </template>
         <template x-if="loaded && scope === 'guest' && nics.length">
             <div class="d-flex flex-wrap align-items-center gap-3 px-3 pt-3">
-                <span class="text-faint" style="font-size:12px">Firewall on interface:</span>
+                <span class="text-faint" style="font-size:12px">网络接口防火墙状态：</span>
                 <template x-for="n in nics" :key="n.key">
                     <span class="d-inline-flex align-items-center gap-1" style="font-size:12px">
                         <i class="bi" :class="(n.pending ? !n.firewall : n.firewall) ? 'bi-check-circle-fill text-success' : 'bi-x-circle text-muted'"></i>
                         <span class="mono" x-text="n.key"></span>
-                        <span class="tag" x-show="n.pending" title="Applies after the guest restarts">pending</span>
+                        <span class="tag" x-show="n.pending" title="虚拟机或容器重启后生效">待生效</span>
                     </span>
                 </template>
                 {% if fw_scope == 'guest' %}
                 <a href="{{ url_for('vm_edit', node=node, vmid=vmid) }}#network" style="font-size:12px">
-                    <i class="bi bi-pencil"></i> Change
+                    <i class="bi bi-pencil"></i> 更改
                 </a>
                 {% endif %}
             </div>
@@ -66,7 +66,7 @@
                         <label x-text="policyLabel(key)"></label>
                         <select class="inp" style="min-width:150px" :value="options[key] || ''"
                                 @change="savePolicy(key, $event.target.value)" :disabled="busy">
-                            <option value="" x-text="'Default (' + defaults[key] + ')'"></option>
+                            <option value="" x-text="'默认（' + defaults[key] + '）'"></option>
                             <template x-for="p in policyChoices(key)" :key="p">
                                 <option :value="p" x-text="p" :selected="options[key] === p"></option>
                             </template>
@@ -77,26 +77,26 @@
         </template>
 
         <template x-if="loading && !loaded">
-            <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading firewall…</div>
+            <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载防火墙…</div>
         </template>
         <template x-if="loaded && rules.length === 0">
-            <div class="empty-hint"><i class="bi bi-shield"></i><p class="mb-0">No rules</p></div>
+            <div class="empty-hint"><i class="bi bi-shield"></i><p class="mb-0">没有规则</p></div>
         </template>
         <div style="overflow-x:auto" x-show="rules.length > 0">
             <table class="tbl">
                 <thead>
                     <tr>
                         <th>#</th>
-                        <th>On</th>
-                        <th>Dir</th>
-                        <th>Action</th>
-                        <th>Macro / Proto</th>
-                        <th>Source</th>
-                        <th>Dest</th>
-                        <th>Port</th>
-                        <th>Iface</th>
-                        <th>Comment</th>
-                        <th style="text-align:right">Actions</th>
+                        <th>启用</th>
+                        <th>方向</th>
+                        <th>动作</th>
+                        <th>宏 / 协议</th>
+                        <th>源地址</th>
+                        <th>目标地址</th>
+                        <th>端口</th>
+                        <th>接口</th>
+                        <th>备注</th>
+                        <th style="text-align:right">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -104,20 +104,20 @@
                         <tr :style="r.enable ? '' : 'opacity:.55'">
                             <td class="mono text-faint" x-text="r.pos"></td>
                             <td><span class="sw" style="display:inline-block;vertical-align:middle" :class="r.enable && 'on'" role="switch" :aria-checked="!!r.enable"
-                                      @click="!busy && toggleRule(r)" :title="r.enable ? 'Disable rule' : 'Enable rule'"></span></td>
+                                      @click="!busy && toggleRule(r)" :title="r.enable ? '禁用规则' : '启用规则'"></span></td>
                             <td class="mono" x-text="r.type"></td>
                             <td><span class="tag" x-text="r.action"></span></td>
-                            <td class="mono" style="font-size:12px" x-text="r.macro || r.proto || 'any'"></td>
-                            <td class="mono" style="font-size:12px" x-text="r.source || 'any'"></td>
-                            <td class="mono" style="font-size:12px" x-text="r.dest || 'any'"></td>
+                            <td class="mono" style="font-size:12px" x-text="r.macro || r.proto || '任意'"></td>
+                            <td class="mono" style="font-size:12px" x-text="r.source || '任意'"></td>
+                            <td class="mono" style="font-size:12px" x-text="r.dest || '任意'"></td>
                             <td class="mono" style="font-size:12px" x-text="portText(r)"></td>
                             <td class="mono text-faint" style="font-size:12px" x-text="r.iface || '—'"></td>
                             <td class="text-faint" style="font-size:12px" x-text="r.comment || ''"></td>
                             <td style="text-align:right;white-space:nowrap">
-                                <button class="btn-x sm" @click="move(r, 'up')" :disabled="busy || r.pos === 0" title="Move up"><i class="bi bi-arrow-up"></i></button>
-                                <button class="btn-x sm" @click="move(r, 'down')" :disabled="busy || r.pos === rules.length - 1" title="Move down"><i class="bi bi-arrow-down"></i></button>
-                                <button class="btn-x sm" @click="openRule(r)" :disabled="busy" title="Edit rule"><i class="bi bi-pencil"></i></button>
-                                <button class="btn-x sm danger" @click="askDelete(r)" :disabled="busy" title="Delete rule"><i class="bi bi-trash"></i></button>
+                                <button class="btn-x sm" @click="move(r, 'up')" :disabled="busy || r.pos === 0" title="上移"><i class="bi bi-arrow-up"></i></button>
+                                <button class="btn-x sm" @click="move(r, 'down')" :disabled="busy || r.pos === rules.length - 1" title="下移"><i class="bi bi-arrow-down"></i></button>
+                                <button class="btn-x sm" @click="openRule(r)" :disabled="busy" title="编辑规则"><i class="bi bi-pencil"></i></button>
+                                <button class="btn-x sm danger" @click="askDelete(r)" :disabled="busy" title="删除规则"><i class="bi bi-trash"></i></button>
                             </td>
                         </tr>
                     </template>
@@ -132,78 +132,78 @@
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title"><i class="bi bi-shield-lock"></i>
-                        <span x-text="form.pos === null ? 'Add firewall rule' : 'Edit firewall rule #' + form.pos"></span></h5>
+                        <span x-text="form.pos === null ? '添加防火墙规则' : '编辑防火墙规则 #' + form.pos"></span></h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="row g-3">
                         <div class="col-6 col-md-3 field mb-0">
-                            <label>Direction</label>
+                            <label>方向</label>
                             <select class="inp" x-model="form.type">
-                                <option value="in">in</option>
-                                <option value="out">out</option>
-                                <template x-if="scope === 'node'"><option value="forward">forward</option></template>
-                                <template x-if="scope !== 'group'"><option value="group">group</option></template>
+                                <option value="in">入站</option>
+                                <option value="out">出站</option>
+                                <template x-if="scope === 'node'"><option value="forward">转发</option></template>
+                                <template x-if="scope !== 'group'"><option value="group">安全组</option></template>
                             </select>
                         </div>
                         <div class="col-6 col-md-3 field mb-0">
-                            <label x-text="form.type === 'group' ? 'Security group' : 'Action'"></label>
+                            <label x-text="form.type === 'group' ? '安全组' : '动作'"></label>
                             <template x-if="form.type !== 'group'">
                                 <select class="inp" x-model="form.action">
-                                    <option value="ACCEPT">ACCEPT</option>
-                                    <option value="DROP">DROP</option>
-                                    <option value="REJECT">REJECT</option>
+                                    <option value="ACCEPT">允许（ACCEPT）</option>
+                                    <option value="DROP">丢弃（DROP）</option>
+                                    <option value="REJECT">拒绝（REJECT）</option>
                                 </select>
                             </template>
                             <template x-if="form.type === 'group'">
                                 <select class="inp" x-model="form.action">
-                                    <option value="">— choose —</option>
+                                    <option value="">— 请选择 —</option>
                                     <template x-for="g in groups" :key="g"><option :value="g" x-text="g" :selected="form.action === g"></option></template>
                                 </select>
                             </template>
                         </div>
                         <div class="col-6 col-md-3 field mb-0" x-show="form.type !== 'group'">
-                            <label>Macro</label>
+                            <label>宏</label>
                             <select class="inp" x-model="form.macro">
-                                <option value="">— none —</option>
+                                <option value="">— 无 —</option>
                                 <template x-for="m in macros" :key="m.name"><option :value="m.name" x-text="m.name" :title="m.descr" :selected="form.macro === m.name"></option></template>
                             </select>
                         </div>
                         <div class="col-6 col-md-3 field mb-0">
-                            <label>Interface</label>
+                            <label>接口</label>
                             <input type="text" class="inp mono" x-model="form.iface" :placeholder="scope === 'guest' ? 'net0' : 'vmbr0'">
                         </div>
 
                         <template x-if="form.type !== 'group'">
                             <div class="col-12"><div class="row g-3">
                                 <div class="col-6 col-md-3 field mb-0" x-show="!form.macro">
-                                    <label>Protocol</label>
+                                    <label>协议</label>
                                     <input type="text" class="inp mono" x-model="form.proto" list="fwProtoList" placeholder="tcp / udp / icmp">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0" x-show="!form.macro && /^icmp|ipv6-icmp/.test(form.proto)">
-                                    <label>ICMP type</label>
+                                    <label>ICMP 类型</label>
                                     <input type="text" class="inp mono" x-model="form['icmp-type']" placeholder="echo-request">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0">
-                                    <label>Source</label>
-                                    <input type="text" class="inp mono" x-model="form.source" :list="'fwAddr-' + scope" placeholder="10.0.0.0/24, alias, +ipset">
+                                    <label>源地址</label>
+                                    <input type="text" class="inp mono" x-model="form.source" :list="'fwAddr-' + scope" placeholder="10.0.0.0/24、别名、+集合名">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0">
-                                    <label>Destination</label>
-                                    <input type="text" class="inp mono" x-model="form.dest" :list="'fwAddr-' + scope" placeholder="any">
+                                    <label>目标地址</label>
+                                    <input type="text" class="inp mono" x-model="form.dest" :list="'fwAddr-' + scope" placeholder="任意">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0" x-show="!form.macro">
-                                    <label>Source port</label>
-                                    <input type="text" class="inp mono" x-model="form.sport" placeholder="any">
+                                    <label>源端口</label>
+                                    <input type="text" class="inp mono" x-model="form.sport" placeholder="任意">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0" x-show="!form.macro">
-                                    <label>Dest. port</label>
+                                    <label>目标端口</label>
                                     <input type="text" class="inp mono" x-model="form.dport" placeholder="22, 80:90">
                                 </div>
                                 <div class="col-6 col-md-3 field mb-0">
-                                    <label>Log level</label>
+                                    <label>日志级别</label>
                                     <select class="inp" x-model="form.log">
-                                        <option value="">— default (nolog) —</option>
+                                        <option value="">— 默认（不记录）—</option>
                                         <template x-for="l in logLevels" :key="l"><option :value="l" x-text="l" :selected="form.log === l"></option></template>
                                     </select>
                                 </div>
@@ -211,12 +211,12 @@
                         </template>
 
                         <div class="col-12 field mb-0">
-                            <label>Comment</label>
+                            <label>备注</label>
                             <input type="text" class="inp" x-model="form.comment">
                         </div>
                         <div class="col-12">
                             <label class="d-flex align-items-center gap-2" style="cursor:pointer">
-                                <input type="checkbox" x-model="form.enable"> Enable rule
+                                <input type="checkbox" x-model="form.enable"> 启用规则
                             </label>
                         </div>
                     </div>
@@ -230,9 +230,9 @@
                     <div class="text-danger small mt-2" x-show="formError" x-text="formError"></div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x primary" @click="saveRule()" :disabled="busy">
-                        <i class="bi bi-check-lg"></i> <span x-text="form.pos === null ? 'Add rule' : 'Save rule'"></span>
+                        <i class="bi bi-check-lg"></i> <span x-text="form.pos === null ? '添加规则' : '保存规则'"></span>
                     </button>
                 </div>
             </div>
@@ -256,7 +256,7 @@
                     </template>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x" :class="confirm.danger ? 'danger' : 'primary'" @click="runConfirm()" :disabled="busy"
                             x-text="confirm.label"></button>
                 </div>

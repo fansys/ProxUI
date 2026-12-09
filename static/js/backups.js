@@ -1,6 +1,14 @@
 import * as ProxUtils from "./utils.js";
 
-const MODE_LABELS = { snapshot: "Snapshot", suspend: "Suspend", stop: "Stop" };
+const MODE_LABELS = { snapshot: "快照", suspend: "挂起", stop: "停机" };
+const RETENTION_LABELS = {
+  "keep-last": "最近",
+  "keep-hourly": "每小时",
+  "keep-daily": "每日",
+  "keep-weekly": "每周",
+  "keep-monthly": "每月",
+  "keep-yearly": "每年",
+};
 
 function emptyJob() {
   return {
@@ -65,14 +73,14 @@ export function backupsApp(initial) {
 
     /** Relative age ("3d ago"), which reads better than a timestamp for recency. */
     fmtAgo(unixSeconds) {
-      if (!unixSeconds) return "Never";
+      if (!unixSeconds) return "从未备份";
       const mins = Math.floor((Date.now() / 1000 - unixSeconds) / 60);
-      if (mins < 1) return "just now";
-      if (mins < 60) return `${mins}m ago`;
+      if (mins < 1) return "刚刚";
+      if (mins < 60) return `${mins} 分钟前`;
       const hours = Math.floor(mins / 60);
-      if (hours < 24) return `${hours}h ago`;
+      if (hours < 24) return `${hours} 小时前`;
       const days = Math.floor(hours / 24);
-      if (days < 31) return `${days}d ago`;
+      if (days < 31) return `${days} 天前`;
       return ProxUtils.formatDateTime(unixSeconds).split(",")[0];
     },
 
@@ -91,10 +99,14 @@ export function backupsApp(initial) {
       return row.guest.count ? ProxUtils.formatBytes(row.guest.real ?? row.guest.size) : "—";
     },
 
+    modeLabel(mode) {
+      return mode ? MODE_LABELS[mode] || mode : MODE_LABELS.snapshot;
+    },
+
     sizeTitle(row) {
       const logical = row.kind === "backup" ? row.backup.size : row.guest.size;
       if (!logical) return "";
-      return `Logical size: ${ProxUtils.formatBytes(logical)}`;
+      return `逻辑大小：${ProxUtils.formatBytes(logical)}`;
     },
 
     /** Real guests only — a job cannot select an orphan, and templates are skipped. */
@@ -111,11 +123,11 @@ export function backupsApp(initial) {
       if (j.vmid) {
         const ids = String(j.vmid).split(",").filter(Boolean);
         return ids.length > 6
-          ? `${ids.slice(0, 6).join(", ")} +${ids.length - 6} more`
+          ? `${ids.slice(0, 6).join(", ")} 等 ${ids.length} 台`
           : ids.join(", ");
       }
-      if (j.pool) return `Pool: ${j.pool}`;
-      if (j.all) return j.exclude ? `All except ${j.exclude}` : "All guests";
+      if (j.pool) return `资源池：${j.pool}`;
+      if (j.all) return j.exclude ? `全部（排除 ${j.exclude}）` : "全部虚拟机和容器";
       return "—";
     },
 
@@ -124,10 +136,10 @@ export function backupsApp(initial) {
       if (prune && typeof prune === "object") {
         const parts = Object.entries(prune)
           .filter(([, v]) => v !== undefined && v !== null && v !== "")
-          .map(([k, v]) => `${k.replace("keep-", "")}: ${v}`);
+          .map(([k, v]) => `${RETENTION_LABELS[k] || k}：${v}`);
         if (parts.length) return parts.join(", ");
       }
-      if (j.maxfiles) return `max ${j.maxfiles}`;
+      if (j.maxfiles) return `最多 ${j.maxfiles} 份`;
       return "—";
     },
 
@@ -192,7 +204,7 @@ export function backupsApp(initial) {
         this.guests = r.guests || [];
         this.recomputeTotals();
       } catch (e) {
-        ProxUtils.notify("Failed to refresh backups: " + e.message, "error");
+        ProxUtils.notify("刷新备份失败：" + e.message, "error");
       } finally {
         this.loading = false;
       }
@@ -224,7 +236,7 @@ export function backupsApp(initial) {
         j.enabled = r.enabled;
         ProxUtils.notify(r.message, "success");
       } catch (e) {
-        ProxUtils.notify("Failed to update job: " + e.message, "error");
+        ProxUtils.notify("更新备份任务失败：" + e.message, "error");
       } finally {
         this.busyJob = null;
       }
@@ -232,16 +244,16 @@ export function backupsApp(initial) {
 
     async runJob(j) {
       const what = this.selectionLabel(j);
-      if (!confirm(`Run backup job ${j.id} now?\n\nGuests: ${what}\nStorage: ${j.storage}` +
-                   `\nMode: ${MODE_LABELS[j.mode] || j.mode || "Snapshot"}` +
-                   `\n\nProgress is shown on the Tasks page.`)) return;
+      if (!confirm(`立即运行备份任务 ${j.id}？\n\n备份范围：${what}\n存储：${j.storage}` +
+                   `\n模式：${this.modeLabel(j.mode)}` +
+                   `\n\n可在任务页查看进度。`)) return;
       this.busyJob = j.id;
       try {
         const r = await ProxUtils.apiJson(`/api/backups/job/${j.id}/run`, { method: "POST" });
         ProxUtils.notify(r.message, "success");
         (r.failed || []).forEach(f => ProxUtils.notify(f, "error"));
       } catch (e) {
-        ProxUtils.notify("Failed to start job: " + e.message, "error");
+        ProxUtils.notify("启动备份任务失败：" + e.message, "error");
       } finally {
         this.busyJob = null;
       }
@@ -304,7 +316,7 @@ export function backupsApp(initial) {
             body: JSON.stringify(this.jobForm),
           });
         this._modal("jobModal").hide();
-        ProxUtils.notify(editing ? "Backup job updated." : "Backup job created.", "success");
+        ProxUtils.notify(editing ? "备份任务已更新。" : "备份任务已创建。", "success");
         await this.reload();
       } catch (e) {
         this.jobError = e.message;
@@ -314,16 +326,16 @@ export function backupsApp(initial) {
     },
 
     async deleteJob(j) {
-      if (!confirm(`Delete backup job ${j.id}?\n\nSchedule: ${j.schedule || "—"}` +
-                   `\nGuests: ${this.selectionLabel(j)}` +
-                   `\n\nStored backups are kept; only the schedule is removed.`)) return;
+      if (!confirm(`删除备份任务 ${j.id}？\n\n计划：${j.schedule || "—"}` +
+                   `\n备份范围：${this.selectionLabel(j)}` +
+                   `\n\n只删除备份计划，已保存的备份会保留。`)) return;
       this.busyJob = j.id;
       try {
         await ProxUtils.apiJson(`/api/backups/job/${j.id}`, { method: "DELETE" });
         this.jobs = this.jobs.filter(x => x.id !== j.id);
-        ProxUtils.notify("Backup job deleted.", "success");
+        ProxUtils.notify("备份任务已删除。", "success");
       } catch (e) {
-        ProxUtils.notify("Failed to delete job: " + e.message, "error");
+        ProxUtils.notify("删除备份任务失败：" + e.message, "error");
       } finally {
         this.busyJob = null;
       }
@@ -338,7 +350,7 @@ export function backupsApp(initial) {
       try {
         const q = new URLSearchParams({ volid: b.volid, node: b.node });
         const r = await ProxUtils.apiJson(`/api/backups/content/config?${q}`);
-        this.configText = r.config || "(empty)";
+        this.configText = r.config || "（空）";
       } catch (e) {
         this.configError = e.message;
       } finally {
@@ -466,7 +478,7 @@ export function backupsApp(initial) {
         });
         this._modal("restoreModal").hide();
         this.restoreTask = { upid: res.upid, node: res.node, vmid: res.vmid };
-        ProxUtils.notify(res.message + " Progress is shown on the Tasks page.", "success");
+        ProxUtils.notify(res.message + "可在任务页查看进度。", "success");
       } catch (e) {
         this.restoreError = e.message;
       } finally {
@@ -486,17 +498,17 @@ export function backupsApp(initial) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(this.form),
         });
-        ProxUtils.notify(r.message + " Progress is shown on the Tasks page.", "success");
+        ProxUtils.notify(r.message + "可在任务页查看进度。", "success");
       } catch (e) {
-        ProxUtils.notify("Backup failed to start: " + e.message, "error");
+        ProxUtils.notify("启动备份失败：" + e.message, "error");
       } finally {
         this.busyGuest = null;
       }
     },
 
     async removeBackup(g, b) {
-      if (!confirm(`Delete this backup?\n\n${b.volid}\n${ProxUtils.formatBytes(b.size)}` +
-                   ` from ${ProxUtils.formatDateTime(b.ctime)}\n\nThis cannot be undone.`)) return;
+      if (!confirm(`删除此备份？\n\n${b.volid}\n${ProxUtils.formatBytes(b.size)}` +
+                   `\n备份时间：${ProxUtils.formatDateTime(b.ctime)}\n\n此操作无法撤销。`)) return;
       this.busyVolid = b.volid;
       try {
         await ProxUtils.apiJson("/api/backups/content", {
@@ -509,9 +521,9 @@ export function backupsApp(initial) {
         g.size = g.backups.reduce((a, x) => a + (x.size || 0), 0);
         g.latest = g.backups.reduce((a, x) => Math.max(a, x.ctime || 0), 0);
         this.recomputeTotals();
-        ProxUtils.notify("Backup deleted.", "success");
+        ProxUtils.notify("备份已删除。", "success");
       } catch (e) {
-        ProxUtils.notify("Delete failed: " + e.message, "error");
+        ProxUtils.notify("删除失败：" + e.message, "error");
       } finally {
         this.busyVolid = null;
       }

@@ -116,4 +116,4 @@ class TestMaintenance(unittest.TestCase):
         response = self.client.post("/api/node/pve-a/apt/upgrade")
 
         self.assertEqual(response.status_code, 502)
-        self.assertIn("Could not resolve", response.get_json()["error"])
+        self.assertIn("无法从集群状态中解析节点", response.get_json()["error"])

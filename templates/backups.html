@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Backups - Proxmox Manager{% endblock %}
+{% block title %}备份 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div class="mb-4">
-    <div class="sec-title">Backups</div>
-    <div class="sec-sub">Scheduled jobs and stored backups for {{ current_cluster.name }}</div>
+    <div class="sec-title">备份</div>
+    <div class="sec-sub">{{ current_cluster.name }} 的定时备份任务与备份归档</div>
 </div>
 
 {% if error %}
@@ -21,7 +21,7 @@
                 <div class="ico" style="background:var(--accent-soft);color:var(--accent)"><i class="bi bi-archive"></i></div>
                 <div>
                     <div class="val" x-text="totals.count"></div>
-                    <div class="lbl">Stored backups</div>
+                    <div class="lbl">备份归档</div>
                 </div>
             </div>
         </div>
@@ -35,8 +35,8 @@
                       target (PBS) stores far less, so its own used figure is what
                       counts here; logical is kept alongside for reference.
                     #}
-                    <div class="lbl" :title="'Logical size of all backups: ' + fmtBytes(totals.size)">
-                        On disk &middot; <span x-text="fmtBytes(totals.size)"></span> logical
+                    <div class="lbl" :title="'全部备份的逻辑大小：' + fmtBytes(totals.size)">
+                        实际占用 &middot; 逻辑大小 <span x-text="fmtBytes(totals.size)"></span>
                     </div>
                 </div>
             </div>
@@ -50,7 +50,7 @@
                     <div class="val">
                         <span x-text="totals.covered"></span><span class="text-faint" style="font-size:16px"> / <span x-text="totals.guests"></span></span>
                     </div>
-                    <div class="lbl">Guests covered</div>
+                    <div class="lbl">已备份的虚拟机和容器</div>
                 </div>
             </div>
         </div>
@@ -58,8 +58,8 @@
             <div class="stat">
                 <div class="ico ok"><i class="bi bi-clock-history"></i></div>
                 <div>
-                    <div class="val" style="font-size:17px" x-text="totals.latest ? fmtAgo(totals.latest) : 'Never'"></div>
-                    <div class="lbl">Last backup</div>
+                    <div class="val" style="font-size:17px" x-text="totals.latest ? fmtAgo(totals.latest) : '从未备份'"></div>
+                    <div class="lbl">最近备份</div>
                 </div>
             </div>
         </div>
@@ -69,9 +69,8 @@
     <div class="alert alert-info d-flex align-items-center gap-2 mb-4" x-cloak x-show="restoreTask">
         <i class="bi bi-arrow-counterclockwise"></i>
         <div style="font-size:12px">
-            Restore into <strong x-text="restoreTask?.vmid"></strong> running on
-            <strong x-text="restoreTask?.node"></strong> —
-            <a href="/tasks">follow it on the Tasks page</a>.
+            正在节点 <strong x-text="restoreTask?.node"></strong> 上恢复 VMID <strong x-text="restoreTask?.vmid"></strong>，
+            <a href="/tasks">在任务页查看进度</a>。
             <div class="mono text-muted-2" style="font-size:11px" x-text="restoreTask?.upid"></div>
         </div>
         <button type="button" class="btn-close ms-auto" @click="restoreTask = null"></button>
@@ -79,9 +78,9 @@
 
     <!-- ==================== STORAGE TARGETS ==================== -->
     <div class="d-flex align-items-center gap-2 mb-2">
-        <div class="sec-title" style="font-size:14px"><i class="bi bi-hdd-stack me-1" style="color:var(--accent)"></i>Backup storage</div>
+        <div class="sec-title" style="font-size:14px"><i class="bi bi-hdd-stack me-1" style="color:var(--accent)"></i>备份存储</div>
         <button class="btn-x sm ms-auto" @click="reload()" :disabled="loading">
-            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> Refresh
+            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> 刷新
         </button>
     </div>
     <div class="row g-3 mb-4">
@@ -92,8 +91,8 @@
                         <div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
                             <span class="cx-title" x-text="s.storage"></span>
                             <span class="type-chip" x-text="(s.type || '').toUpperCase()"></span>
-                            <span class="pill ok" x-show="s.shared"><span class="d"></span>Shared</span>
-                            <span class="pill err ms-auto" x-show="s.error"><span class="d"></span>Error</span>
+                            <span class="pill ok" x-show="s.shared"><span class="d"></span>共享</span>
+                            <span class="pill err ms-auto" x-show="s.error"><span class="d"></span>错误</span>
                         </div>
                         <template x-if="s.error">
                             <div class="text-danger" style="font-size:12px" x-text="s.error"></div>
@@ -108,14 +107,14 @@
                                     <span class="pct" x-text="usedPct(s).toFixed(0) + '%'"></span>
                                 </div>
                                 <div class="text-faint" style="font-size:11px;margin-top:5px">
-                                    <span x-show="s.total"><span x-text="fmtBytes(s.used)"></span> of <span x-text="fmtBytes(s.total)"></span> used &middot; </span>
-                                    <span x-text="countFor(s.storage)"></span> backups
+                                    <span x-show="s.total">已用 <span x-text="fmtBytes(s.used)"></span> / <span x-text="fmtBytes(s.total)"></span> &middot; </span>
+                                    <span x-text="countFor(s.storage)"></span> 份备份
                                 </div>
                                 <div class="text-faint" style="font-size:11px;margin-top:2px">
-                                    Backups occupy <span class="mono" x-text="fmtBytes(s.backup_used)"></span>
+                                    备份占用 <span class="mono" x-text="fmtBytes(s.backup_used)"></span>
                                     <span x-show="s.ratio">
-                                        &middot; <span class="mono" x-text="fmtBytes(s.logical)"></span> logical,
-                                        <span x-text="savingPct(s)"></span>% saved by dedup + compression
+                                        &middot; 逻辑大小 <span class="mono" x-text="fmtBytes(s.logical)"></span>，
+                                        <span x-text="savingPct(s)"></span>% 由去重和压缩节省
                                     </span>
                                 </div>
                             </div>
@@ -127,7 +126,7 @@
         <template x-if="storages.length === 0">
             <div class="col-12">
                 <div class="empty-hint"><i class="bi bi-hdd-stack" style="font-size:26px"></i>
-                    <div class="mt-2">No active backup-capable storage in this cluster.</div>
+                    <div class="mt-2">此集群没有可用的备份存储。</div>
                 </div>
             </div>
         </template>
@@ -135,10 +134,10 @@
 
     <!-- ==================== SCHEDULED JOBS ==================== -->
     <div class="d-flex align-items-center gap-2 mb-2">
-        <div class="sec-title" style="font-size:14px"><i class="bi bi-calendar-event me-1" style="color:var(--accent)"></i>Scheduled jobs</div>
-        <span class="sec-sub">&middot; <span x-text="jobs.length"></span> job(s)</span>
+        <div class="sec-title" style="font-size:14px"><i class="bi bi-calendar-event me-1" style="color:var(--accent)"></i>定时备份任务</div>
+        <span class="sec-sub">&middot; <span x-text="jobs.length"></span> 项任务</span>
         <button class="btn-x sm primary ms-auto" @click="newJob()" :disabled="storages.length === 0">
-            <i class="bi bi-plus-lg"></i> New job
+            <i class="bi bi-plus-lg"></i> 新建任务
         </button>
     </div>
     <div class="card-x mb-4">
@@ -146,14 +145,14 @@
             <table class="tbl">
                 <thead>
                     <tr>
-                        <th>Status</th>
-                        <th>Schedule</th>
-                        <th>Next run</th>
-                        <th>Storage</th>
-                        <th>Selection</th>
-                        <th>Mode</th>
-                        <th>Retention</th>
-                        <th class="num">Actions</th>
+                        <th>状态</th>
+                        <th>计划</th>
+                        <th>下次运行</th>
+                        <th>存储</th>
+                        <th>备份范围</th>
+                        <th>模式</th>
+                        <th>保留策略</th>
+                        <th class="num">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -161,32 +160,32 @@
                         <tr>
                             <td>
                                 <span class="pill" :class="j.enabled ? 'run' : 'stop'">
-                                    <span class="d"></span><span x-text="j.enabled ? 'Enabled' : 'Disabled'"></span>
+                                    <span class="d"></span><span x-text="j.enabled ? '已启用' : '已禁用'"></span>
                                 </span>
                             </td>
                             <td class="mono" x-text="j.schedule || j.starttime || '—'"></td>
                             <td class="text-muted-2" x-text="j['next-run'] ? fmtDate(j['next-run']) : '—'"></td>
                             <td class="mono" x-text="j.storage || '—'"></td>
                             <td><div style="max-width:250px" x-text="selectionLabel(j)"></div></td>
-                            <td><span class="type-chip" x-text="j.mode || 'snapshot'"></span></td>
+                            <td><span class="type-chip" x-text="modeLabel(j.mode)"></span></td>
                             <td class="text-faint" style="font-size:11.5px" x-text="retentionLabel(j)"></td>
                             <td>
                                 <div class="act-row">
                                     <button class="act-btn go" @click="runJob(j)"
                                             :disabled="busyJob === j.id || !j.storage"
-                                            :title="'Run ' + j.id + ' now'">
+                                            :title="'立即运行 ' + j.id">
                                         <i class="bi" :class="busyJob === j.id ? 'bi-hourglass-split' : 'bi-play-fill'"></i>
                                     </button>
                                     <button class="act-btn" @click="toggleJob(j)" :disabled="busyJob === j.id"
-                                            :title="j.enabled ? 'Disable job' : 'Enable job'">
+                                            :title="j.enabled ? '禁用任务' : '启用任务'">
                                         <i class="bi" :class="j.enabled ? 'bi-pause-circle' : 'bi-play-circle'"></i>
                                     </button>
                                     <button class="act-btn" @click="editJob(j)" :disabled="busyJob === j.id"
-                                            title="Edit job">
+                                            title="编辑备份任务">
                                         <i class="bi bi-pencil"></i>
                                     </button>
                                     <button class="act-btn stopc" @click="deleteJob(j)" :disabled="busyJob === j.id"
-                                            title="Delete job">
+                                            title="删除备份任务">
                                         <i class="bi bi-trash"></i>
                                     </button>
                                 </div>
@@ -197,8 +196,8 @@
             </table>
             <template x-if="jobs.length === 0">
                 <div class="empty-hint"><i class="bi bi-calendar-event" style="font-size:26px"></i>
-                    <div class="mt-2">No scheduled backup jobs.</div>
-                    <div class="text-faint" style="font-size:12px">Use &ldquo;New job&rdquo; above to schedule one.</div>
+                    <div class="mt-2">没有定时备份任务。</div>
+                    <div class="text-faint" style="font-size:12px">点击上方的「新建任务」设置备份计划。</div>
                 </div>
             </template>
         </div>
@@ -206,28 +205,28 @@
 
     <!-- ==================== PER-GUEST BACKUPS ==================== -->
     <div class="d-flex align-items-center gap-2 mb-2">
-        <div class="sec-title" style="font-size:14px"><i class="bi bi-box-seam me-1" style="color:var(--accent)"></i>Backups by guest</div>
-        <span class="sec-sub">&middot; showing <span x-text="visibleGuests.length"></span> of <span x-text="guests.length"></span></span>
+        <div class="sec-title" style="font-size:14px"><i class="bi bi-box-seam me-1" style="color:var(--accent)"></i>按虚拟机和容器查看备份</div>
+        <span class="sec-sub">&middot; 显示 <span x-text="visibleGuests.length"></span> / <span x-text="guests.length"></span> 台</span>
     </div>
     <div class="card-x mb-4">
         <div class="cx-head">
             <div class="filter-bar w-100">
                 <div class="search-inp">
                     <i class="bi bi-search"></i>
-                    <input type="text" class="inp" placeholder="Search name or VMID…"
+                    <input type="text" class="inp" placeholder="搜索名称或 VMID…"
                            x-model="search" @keydown.escape="search = ''">
                 </div>
                 <select class="inp" x-model="storageFilter">
-                    <option value="">All storage</option>
+                    <option value="">全部存储</option>
                     <template x-for="s in storages" :key="s.storage">
                         <option :value="s.storage" x-text="s.storage"></option>
                     </template>
                 </select>
                 <select class="inp" x-model="coverage">
-                    <option value="">All guests</option>
-                    <option value="none">Not backed up</option>
-                    <option value="some">Has backups</option>
-                    <option value="orphan">Orphaned backups</option>
+                    <option value="">全部虚拟机和容器</option>
+                    <option value="none">未备份</option>
+                    <option value="some">有备份</option>
+                    <option value="orphan">孤立备份</option>
                 </select>
             </div>
         </div>
@@ -236,13 +235,13 @@
                 <thead>
                     <tr>
                         <th style="width:34px"></th>
-                        <th>Guest</th>
-                        <th>Type</th>
-                        <th>Node</th>
-                        <th class="num">Backups</th>
-                        <th class="num">Size</th>
-                        <th>Latest</th>
-                        <th class="num">Actions</th>
+                        <th>虚拟机或容器</th>
+                        <th>类型</th>
+                        <th>节点</th>
+                        <th class="num">备份</th>
+                        <th class="num">大小</th>
+                        <th>最近备份</th>
+                        <th class="num">操作</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -256,7 +255,7 @@
                             <td>
                                 <button class="act-btn" x-show="row.kind === 'guest'"
                                         @click="toggle(row.guest)" :disabled="row.guest.count === 0"
-                                        :title="expanded.includes(row.guest.vmid) ? 'Collapse' : 'Expand'">
+                                        :title="expanded.includes(row.guest.vmid) ? '收起' : '展开'">
                                     <i class="bi" :class="expanded.includes(row.guest.vmid) ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
                                 </button>
                             </td>
@@ -279,8 +278,8 @@
                                     <div class="d-flex align-items-center gap-1 flex-wrap">
                                         <span class="type-chip" :class="row.guest.type === 'qemu' ? 'vm' : 'lxc'"
                                               x-text="row.guest.type === 'qemu' ? 'VM' : 'LXC'"></span>
-                                        <span class="pill err" x-show="row.guest.orphan" title="Guest no longer exists in the cluster"><span class="d"></span>Orphan</span>
-                                        <span class="type-chip" x-show="row.guest.template">TMPL</span>
+                                        <span class="pill err" x-show="row.guest.orphan" title="集群中已不存在此虚拟机或容器"><span class="d"></span>孤立</span>
+                                        <span class="type-chip" x-show="row.guest.template">模板</span>
                                     </div>
                                 </template>
                                 <template x-if="row.kind === 'backup'">
@@ -289,13 +288,13 @@
                             </td>
                             <td class="text-muted-2">
                                 <span x-show="row.kind === 'guest'" x-text="row.guest.node || '—'"></span>
-                                <span class="pill ok" x-show="row.kind === 'backup' && row.backup.protected"><span class="d"></span>Protected</span>
+                                <span class="pill ok" x-show="row.kind === 'backup' && row.backup.protected"><span class="d"></span>受保护</span>
                             </td>
                             <td class="num">
                                 <template x-if="row.kind === 'guest'">
                                     <div>
                                         <span x-show="row.guest.count > 0" x-text="row.guest.count"></span>
-                                        <span class="pill maint" x-show="row.guest.count === 0 && !row.guest.template"><span class="d"></span>None</span>
+                                        <span class="pill maint" x-show="row.guest.count === 0 && !row.guest.template"><span class="d"></span>无</span>
                                         <span class="text-faint" x-show="row.guest.count === 0 && row.guest.template">—</span>
                                     </div>
                                 </template>
@@ -303,7 +302,7 @@
                             <td class="num mono" :title="sizeTitle(row)">
                                 <span x-text="sizeText(row)"></span>
                                 <span class="text-faint" x-show="row.kind === 'guest' ? row.guest.estimated : row.backup?.estimated"
-                                      title="Deduplicated share, estimated from the datastore's overall ratio">~</span>
+                                      title="按数据存储的整体去重比估算">~</span>
                             </td>
                             <td class="text-muted-2" style="font-size:12px"
                                 x-text="row.kind === 'guest' ? (row.guest.latest ? fmtAgo(row.guest.latest) : '—') : fmtDate(row.backup.ctime)"></td>
@@ -312,7 +311,7 @@
                                     <button class="act-btn pri" x-show="row.kind === 'guest' && !row.guest.orphan"
                                             @click="backupNow(row.guest)"
                                             :disabled="busyGuest === row.guest.vmid || storages.length === 0"
-                                            title="Back up now">
+                                            title="立即备份">
                                         <i class="bi" :class="busyGuest === row.guest.vmid ? 'bi-hourglass-split' : 'bi-lightning-charge'"></i>
                                     </button>
                                     {#
@@ -323,19 +322,19 @@
                                     <button class="act-btn" x-show="row.kind === 'backup'"
                                             @click="showConfig(row.backup)"
                                             :disabled="configLoading"
-                                            title="View the guest config stored in this backup">
+                                            title="查看此备份中的虚拟机或容器配置">
                                         <i class="bi bi-file-earmark-code"></i>
                                     </button>
                                     <button class="act-btn" x-show="row.kind === 'backup'"
                                             @click="openRestore(row.backup)"
                                             :disabled="!row.backup?.type"
-                                            :title="row.backup?.type ? 'Restore this backup into a guest' : 'Unrecognised archive — cannot restore'">
+                                            :title="row.backup?.type ? '从此备份恢复虚拟机或容器' : '无法识别此备份归档，无法恢复'">
                                         <i class="bi bi-arrow-counterclockwise"></i>
                                     </button>
                                     <button class="act-btn stopc" x-show="row.kind === 'backup'"
                                             @click="removeBackup(row.guest, row.backup)"
                                             :disabled="row.backup?.protected || busyVolid === row.backup?.volid"
-                                            :title="row.backup?.protected ? 'Protected — unprotect it in Proxmox first' : 'Delete backup'">
+                                            :title="row.backup?.protected ? '备份受保护，请先在 Proxmox 中取消保护' : '删除备份'">
                                         <i class="bi" :class="busyVolid === row.backup?.volid ? 'bi-hourglass-split' : 'bi-trash'"></i>
                                     </button>
                                 </div>
@@ -346,7 +345,7 @@
             </table>
             <template x-if="visibleGuests.length === 0">
                 <div class="empty-hint"><i class="bi bi-inbox" style="font-size:26px"></i>
-                    <div class="mt-2">No guests match these filters.</div>
+                    <div class="mt-2">没有符合筛选条件的虚拟机或容器。</div>
                 </div>
             </template>
         </div>
@@ -359,13 +358,13 @@
                 <div class="modal-header">
                     <h5 class="modal-title">
                         <i class="bi bi-lightning-charge"></i>
-                        Back up <span x-text="dialog && dialog.name"></span>
+                        备份 <span x-text="dialog && dialog.name"></span>
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="field">
-                        <label>Target storage</label>
+                        <label>目标存储</label>
                         <select class="inp" x-model="form.storage">
                             <template x-for="s in storages" :key="s.storage">
                                 <option :value="s.storage" x-text="s.storage + ' (' + (s.type || '').toUpperCase() + ')'"></option>
@@ -373,29 +372,29 @@
                         </select>
                     </div>
                     <div class="field">
-                        <label>Mode</label>
+                        <label>模式</label>
                         <select class="inp" x-model="form.mode">
-                            <option value="snapshot">Snapshot (no downtime)</option>
-                            <option value="suspend">Suspend</option>
-                            <option value="stop">Stop</option>
+                            <option value="snapshot">快照（无需停机）</option>
+                            <option value="suspend">挂起</option>
+                            <option value="stop">停机</option>
                         </select>
-                        <div class="hint">Snapshot keeps the guest running; stop gives the most consistent backup.</div>
+                        <div class="hint">快照模式保持虚拟机或容器运行。停机模式的备份一致性最高。</div>
                     </div>
                     <div class="field">
-                        <label>Compression</label>
+                        <label>压缩</label>
                         <select class="inp" x-model="form.compress">
-                            <option value="zstd">ZSTD (fast, recommended)</option>
+                            <option value="zstd">ZSTD（快速，推荐）</option>
                             <option value="lzo">LZO</option>
                             <option value="gzip">GZIP</option>
-                            <option value="0">None</option>
+                            <option value="0">无</option>
                         </select>
-                        <div class="hint">Proxmox Backup Server targets ignore this and use their own format.</div>
+                        <div class="hint">目标为 Proxmox Backup Server 时，使用其自身的备份格式。</div>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x primary" @click="submitBackup()" :disabled="!form.storage">
-                        <i class="bi bi-lightning-charge"></i> Start backup
+                        <i class="bi bi-lightning-charge"></i> 开始备份
                     </button>
                 </div>
             </div>
@@ -409,38 +408,38 @@
                 <div class="modal-header">
                     <h5 class="modal-title">
                         <i class="bi bi-arrow-counterclockwise"></i>
-                        Restore <span x-text="restore.type === 'lxc' ? 'container' : 'VM'"></span>
+                        恢复<span x-text="restore.type === 'lxc' ? '容器' : '虚拟机'"></span>
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="field">
-                        <label>Archive</label>
+                        <label>备份归档</label>
                         <div class="mono text-muted-2" style="font-size:12px; word-break:break-all"
                              x-text="restore.volid"></div>
                     </div>
                     <div class="row g-3">
                         <div class="col-12 col-md-6">
                             <div class="field">
-                                <label>Target node</label>
+                                <label>目标节点</label>
                                 <select class="inp" x-model="restore.targetNode" @change="loadRestoreStorages()">
                                     <template x-for="n in restoreNodes" :key="n.name">
                                         <option :value="n.name" x-text="n.name"></option>
                                     </template>
                                 </select>
-                                <div class="hint">The archive's storage has to be reachable from this node.</div>
+                                <div class="hint">目标节点必须能够访问备份归档所在的存储。</div>
                             </div>
                         </div>
                         <div class="col-12 col-md-6">
                             <div class="field">
-                                <label>Target VMID</label>
+                                <label>目标 VMID</label>
                                 <input type="number" min="100" class="inp" x-model="restore.vmid"
                                        @change="checkRestoreVmid()">
                                 <div class="hint">
-                                    Original: <span x-text="restore.sourceVmid || '—'"></span>
+                                    原 VMID：<span x-text="restore.sourceVmid || '—'"></span>
                                     <template x-if="restoreNextId && restoreNextId !== restore.vmid">
                                         <a href="#" @click.prevent="useNextIdForRestore()" class="ms-2">
-                                            use next free (<span x-text="restoreNextId"></span>)
+                                            使用下一个可用 ID（<span x-text="restoreNextId"></span>）
                                         </a>
                                     </template>
                                 </div>
@@ -448,9 +447,9 @@
                         </div>
                         <div class="col-12 col-md-6">
                             <div class="field">
-                                <label>Target storage</label>
+                                <label>目标存储</label>
                                 <select class="inp" x-model="restore.storage">
-                                    <option value="">Use the storage from the backup</option>
+                                    <option value="">使用备份记录的存储</option>
                                     <template x-for="s in restoreStorages" :key="s.storage">
                                         <option :value="s.storage"
                                                 x-text="s.storage + ' (' + (s.type || '').toUpperCase() + ')'"></option>
@@ -461,11 +460,11 @@
                         <div class="col-12 col-md-6 d-flex flex-column justify-content-center gap-2">
                             <label class="d-flex align-items-center gap-2" style="cursor:pointer">
                                 <input type="checkbox" x-model="restore.unique">
-                                <span>Assign new MAC addresses</span>
+                                <span>分配新的 MAC 地址</span>
                             </label>
                             <label class="d-flex align-items-center gap-2" style="cursor:pointer">
                                 <input type="checkbox" x-model="restore.start">
-                                <span>Start after restore</span>
+                                <span>恢复后启动</span>
                             </label>
                         </div>
                     </div>
@@ -473,27 +472,26 @@
                     <div class="alert alert-success mt-3 mb-0" style="font-size:12px" x-cloak
                          x-show="restoreCheck && restoreCheck.available">
                         <i class="bi bi-check-circle me-1"></i>
-                        VMID <span x-text="restore.vmid"></span> is free — a new guest will be created.
+                        VMID <span x-text="restore.vmid"></span> 可用，将创建新的虚拟机或容器。
                     </div>
 
                     <div class="alert alert-danger mt-3 mb-0" x-cloak x-show="restoreTargetInUse">
                         <div class="fw-bold mb-1">
                             <i class="bi bi-exclamation-triangle me-1"></i>
-                            This will destroy the existing guest
+                            即将覆盖现有的虚拟机或容器
                             <span x-text="restore.vmid"></span><span
                                 x-text="restoreCheck?.name ? ' (' + restoreCheck.name + ')' : ''"></span>
-                            on <span x-text="restoreCheck?.node"></span>
+                            （节点 <span x-text="restoreCheck?.node"></span>）
                         </div>
                         <div style="font-size:12px">
-                            Its disks and configuration are overwritten by the archive and cannot be
-                            recovered. Pick a free VMID instead if you did not mean to do this.
+                            备份将覆盖其磁盘和配置，且无法撤销。如需保留现有实例，请使用空闲的 VMID。
                         </div>
                         <label class="d-flex align-items-center gap-2 mt-2" style="cursor:pointer">
                             <input type="checkbox" x-model="restore.force">
-                            <span>Overwrite VMID <span x-text="restore.vmid"></span></span>
+                            <span>覆盖 VMID <span x-text="restore.vmid"></span></span>
                         </label>
                         <div class="field mt-2 mb-0" x-cloak x-show="restore.force">
-                            <label>Type <strong x-text="restore.vmid"></strong> to confirm</label>
+                            <label>请输入 <strong x-text="restore.vmid"></strong> 确认覆盖</label>
                             <input type="text" class="inp" x-model="restore.confirm"
                                    :placeholder="restore.vmid">
                         </div>
@@ -503,11 +501,11 @@
                          x-cloak x-show="restoreError" x-text="restoreError"></div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x primary" @click="submitRestore()"
                             :disabled="!canRestore">
                         <i class="bi" :class="restoreBusy ? 'bi-hourglass-split' : 'bi-arrow-counterclockwise'"></i>
-                        <span x-text="restoreTargetInUse ? 'Overwrite and restore' : 'Start restore'"></span>
+                        <span x-text="restoreTargetInUse ? '覆盖并恢复' : '开始恢复'"></span>
                     </button>
                 </div>
             </div>
@@ -521,7 +519,7 @@
                 <div class="modal-header">
                     <h5 class="modal-title">
                         <i class="bi bi-calendar-event"></i>
-                        <span x-text="jobForm.id ? 'Edit backup job' : 'New backup job'"></span>
+                        <span x-text="jobForm.id ? '编辑备份任务' : '新建备份任务'"></span>
                     </h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
@@ -529,15 +527,15 @@
                     <div class="row g-3">
                         <div class="col-12 col-md-6">
                             <div class="field">
-                                <label>Schedule</label>
+                                <label>计划</label>
                                 <input type="text" class="inp" x-model="jobForm.schedule" placeholder="sun 01:00">
-                                <div class="hint">Systemd calendar event, e.g. <span class="mono">sun 01:00</span>,
-                                    <span class="mono">mon..fri 02:30</span> or <span class="mono">*-*-* 04:00</span>.</div>
+                                <div class="hint">systemd 日历表达式，例如 <span class="mono">sun 01:00</span>,
+                                    <span class="mono">mon..fri 02:30</span> 或 <span class="mono">*-*-* 04:00</span>。</div>
                             </div>
                         </div>
                         <div class="col-12 col-md-6">
                             <div class="field">
-                                <label>Target storage</label>
+                                <label>目标存储</label>
                                 <select class="inp" x-model="jobForm.storage">
                                     <template x-for="s in storages" :key="s.storage">
                                         <option :value="s.storage" x-text="s.storage + ' (' + (s.type || '').toUpperCase() + ')'"></option>
@@ -547,40 +545,40 @@
                         </div>
                         <div class="col-12">
                             <div class="field">
-                                <label>Guest selection</label>
+                                <label>备份范围</label>
                                 <select class="inp" x-model="jobForm.selection">
-                                    <option value="vmid">Selected guests</option>
-                                    <option value="pool">All guests in a pool</option>
-                                    <option value="all">All guests</option>
+                                    <option value="vmid">指定虚拟机或容器</option>
+                                    <option value="pool">资源池内的全部虚拟机和容器</option>
+                                    <option value="all">全部虚拟机和容器</option>
                                 </select>
                             </div>
                         </div>
                         <div class="col-12" x-show="jobForm.selection === 'vmid'">
                             <div class="field">
-                                <label>Guests (<span x-text="jobForm.vmid.length"></span> selected)</label>
+                                <label>虚拟机和容器（已选 <span x-text="jobForm.vmid.length"></span> 台）</label>
                                 <select class="inp" multiple size="8" x-model="jobForm.vmid">
                                     <template x-for="g in selectableGuests" :key="g.vmid">
                                         <option :value="String(g.vmid)" x-text="g.vmid + ' — ' + g.name"></option>
                                     </template>
                                 </select>
-                                <div class="hint">Ctrl/Cmd-click to select more than one.</div>
+                                <div class="hint">按住 Ctrl 或 Cmd 单击可多选。</div>
                             </div>
                         </div>
                         <div class="col-12" x-show="jobForm.selection === 'pool'">
                             <div class="field">
-                                <label>Pool</label>
+                                <label>资源池</label>
                                 <select class="inp" x-model="jobForm.pool">
-                                    <option value="">Choose a pool…</option>
+                                    <option value="">选择资源池…</option>
                                     <template x-for="p in pools" :key="p">
                                         <option :value="p" x-text="p"></option>
                                     </template>
                                 </select>
-                                <div class="hint" x-show="pools.length === 0">This cluster has no pools.</div>
+                                <div class="hint" x-show="pools.length === 0">此集群没有资源池。</div>
                             </div>
                         </div>
                         <div class="col-12" x-show="jobForm.selection === 'all'">
                             <div class="field">
-                                <label>Exclude (<span x-text="jobForm.exclude.length"></span> selected)</label>
+                                <label>排除（已选 <span x-text="jobForm.exclude.length"></span> 台）</label>
                                 <select class="inp" multiple size="6" x-model="jobForm.exclude">
                                     <template x-for="g in selectableGuests" :key="'x-' + g.vmid">
                                         <option :value="String(g.vmid)" x-text="g.vmid + ' — ' + g.name"></option>
@@ -590,35 +588,35 @@
                         </div>
                         <div class="col-12 col-md-4">
                             <div class="field">
-                                <label>Mode</label>
+                                <label>模式</label>
                                 <select class="inp" x-model="jobForm.mode">
-                                    <option value="snapshot">Snapshot</option>
-                                    <option value="suspend">Suspend</option>
-                                    <option value="stop">Stop</option>
+                                    <option value="snapshot">快照</option>
+                                    <option value="suspend">挂起</option>
+                                    <option value="stop">停机</option>
                                 </select>
                             </div>
                         </div>
                         <div class="col-12 col-md-4">
                             <div class="field">
-                                <label>Compression</label>
+                                <label>压缩</label>
                                 <select class="inp" x-model="jobForm.compress">
                                     <option value="zstd">ZSTD</option>
                                     <option value="lzo">LZO</option>
                                     <option value="gzip">GZIP</option>
-                                    <option value="0">None</option>
+                                    <option value="0">无</option>
                                 </select>
                             </div>
                         </div>
                         <div class="col-12 col-md-4">
                             <div class="field">
-                                <label>Keep last</label>
-                                <input type="number" min="1" class="inp" x-model="jobForm['keep-last']" placeholder="unchanged">
-                                <div class="hint">Leave empty to keep the storage's own retention.</div>
+                                <label>保留最近备份数</label>
+                                <input type="number" min="1" class="inp" x-model="jobForm['keep-last']" placeholder="保持不变">
+                                <div class="hint">留空时沿用存储的保留策略。</div>
                             </div>
                         </div>
                         <div class="col-12">
                             <div class="field">
-                                <label>Notes template</label>
+                                <label>备注模板</label>
                                 <input type="text" class="inp" x-model="jobForm['notes-template']"
                                        placeholder="{{ '{{guestname}}' }}">
                             </div>
@@ -626,17 +624,17 @@
                         <div class="col-12">
                             <label class="d-flex align-items-center gap-2" style="cursor:pointer">
                                 <input type="checkbox" x-model="jobForm.enabled">
-                                <span>Job enabled</span>
+                                <span>启用任务</span>
                             </label>
                         </div>
                     </div>
                     <div class="alert alert-danger mt-3 mb-0" style="font-size:12px" x-show="jobError" x-text="jobError"></div>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
                     <button type="button" class="btn-x primary" @click="submitJob()" :disabled="jobSaving">
                         <i class="bi" :class="jobSaving ? 'bi-hourglass-split' : 'bi-check-lg'"></i>
-                        <span x-text="jobForm.id ? 'Save job' : 'Create job'"></span>
+                        <span x-text="jobForm.id ? '保存任务' : '创建任务'"></span>
                     </button>
                 </div>
             </div>
@@ -648,19 +646,19 @@
         <div class="modal-dialog modal-lg">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h5 class="modal-title"><i class="bi bi-file-earmark-code"></i> Configuration in backup</h5>
+                    <h5 class="modal-title"><i class="bi bi-file-earmark-code"></i> 备份中的配置</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <div class="text-faint mono mb-2" style="font-size:11.5px" x-text="configVolid"></div>
                     <div x-show="configLoading" class="text-muted-2" style="font-size:12px">
-                        <i class="bi bi-hourglass-split"></i> Reading the archive…
+                        <i class="bi bi-hourglass-split"></i> 正在读取备份归档…
                     </div>
                     <div class="alert alert-danger" style="font-size:12px" x-show="configError" x-text="configError"></div>
                     <pre class="cfg-dump" x-show="!configLoading && !configError" x-text="configText"></pre>
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Close</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">关闭</button>
                 </div>
             </div>
         </div>

@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Firewall - Proxmox Manager{% endblock %}
+{% block title %}防火墙 - Proxmox 管理器{% endblock %}
 
 {% macro confirm_modal() %}
     <div class="modal fade" tabindex="-1" x-ref="confirmModal">
@@ -12,8 +12,8 @@
                 </div>
                 <div class="modal-body"><p class="mb-0" x-text="confirm.body"></p></div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
-                    <button type="button" class="btn-x danger" @click="runConfirm()" :disabled="busy">Delete</button>
+                    <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                    <button type="button" class="btn-x danger" @click="runConfirm()" :disabled="busy">删除</button>
                 </div>
             </div>
         </div>
@@ -25,23 +25,23 @@
             <div class="text-danger p-3"><i class="bi bi-exclamation-triangle"></i> <span x-text="error"></span></div>
         </template>
         <template x-if="loading && !{{ what }}.length">
-            <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading…</div>
+            <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载…</div>
         </template>
 {% endmacro %}
 
 {% block content %}
 <div class="mb-3">
-    <div class="sec-title">Firewall</div>
-    <div class="sec-sub">Datacenter-wide firewall for {{ current_cluster.name }} · node and guest rules are on their detail pages</div>
+    <div class="sec-title">防火墙</div>
+    <div class="sec-sub">{{ current_cluster.name }} 的数据中心防火墙。节点、虚拟机及容器规则可在各自的详情页配置。</div>
 </div>
 
 <div x-data="{ tab: ['rules', 'groups', 'aliases', 'ipsets'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'rules',
                show(t) { this.tab = t; history.replaceState(null, '', '#' + t); } }">
     <ul class="nav nav-tabs">
-        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'rules'}" href="#rules" @click.prevent="show('rules')"><i class="bi bi-list-check"></i> Rules</a></li>
-        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'groups'}" href="#groups" @click.prevent="show('groups')"><i class="bi bi-collection"></i> Security Groups</a></li>
-        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'aliases'}" href="#aliases" @click.prevent="show('aliases')"><i class="bi bi-tag"></i> Aliases</a></li>
-        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'ipsets'}" href="#ipsets" @click.prevent="show('ipsets')"><i class="bi bi-hdd-network"></i> IP Sets</a></li>
+        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'rules'}" href="#rules" @click.prevent="show('rules')"><i class="bi bi-list-check"></i> 规则</a></li>
+        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'groups'}" href="#groups" @click.prevent="show('groups')"><i class="bi bi-collection"></i> 安全组</a></li>
+        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'aliases'}" href="#aliases" @click.prevent="show('aliases')"><i class="bi bi-tag"></i> 地址别名</a></li>
+        <li class="nav-item"><a class="nav-link" :class="{active: tab === 'ipsets'}" href="#ipsets" @click.prevent="show('ipsets')"><i class="bi bi-hdd-network"></i> IP 集合</a></li>
     </ul>
 
     <!-- Datacenter rules / options -->
@@ -53,29 +53,29 @@
     <div x-show="tab === 'groups'" x-data="fwGroups()" x-cloak>
         <div class="card-x mt-3">
             <div class="cx-head">
-                <i class="bi bi-collection" style="color:var(--accent)"></i><span class="cx-title">Security Groups</span>
-                <span class="text-faint ms-2" style="font-size:12px">Reusable rule sets; add one to a datacenter, node or guest with a rule of direction "group".</span>
-                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="Refresh">
+                <i class="bi bi-collection" style="color:var(--accent)"></i><span class="cx-title">安全组</span>
+                <span class="text-faint ms-2" style="font-size:12px">安全组是一组可复用的规则。在数据中心、节点、虚拟机或容器中，可以添加方向为「安全组」的规则来引用它。</span>
+                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="刷新">
                     <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
                 </button>
-                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> New group</button>
+                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> 新建安全组</button>
             </div>
             <div class="cx-body tight">
                 {{ load_state('groups') }}
                 <template x-if="!loading && !error && !groups.length">
-                    <div class="empty-hint"><i class="bi bi-collection"></i><p class="mb-0">No security groups</p></div>
+                    <div class="empty-hint"><i class="bi bi-collection"></i><p class="mb-0">没有安全组</p></div>
                 </template>
                 <table class="tbl" x-show="groups.length">
-                    <thead><tr><th>Name</th><th>Comment</th><th style="text-align:right">Actions</th></tr></thead>
+                    <thead><tr><th>名称</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
                     <tbody>
                         <template x-for="g in groups" :key="g.group">
                             <tr :style="selected === g.group ? 'background:var(--panel-hover)' : ''">
                                 <td><a href="#" class="nm mono" @click.prevent="selected = g.group" x-text="g.group"></a></td>
                                 <td class="text-faint" style="font-size:12px" x-text="g.comment || ''"></td>
                                 <td style="text-align:right;white-space:nowrap">
-                                    <button class="btn-x sm" @click="selected = g.group" title="Show rules"><i class="bi bi-list-check"></i> Rules</button>
-                                    <button class="btn-x sm" @click="open(g)" :disabled="busy" title="Rename / edit comment"><i class="bi bi-pencil"></i></button>
-                                    <button class="btn-x sm danger" @click="remove(g)" :disabled="busy" title="Delete group"><i class="bi bi-trash"></i></button>
+                                    <button class="btn-x sm" @click="selected = g.group" title="查看规则"><i class="bi bi-list-check"></i> 规则</button>
+                                    <button class="btn-x sm" @click="open(g)" :disabled="busy" title="重命名或编辑备注"><i class="bi bi-pencil"></i></button>
+                                    <button class="btn-x sm danger" @click="remove(g)" :disabled="busy" title="删除安全组"><i class="bi bi-trash"></i></button>
                                 </td>
                             </tr>
                         </template>
@@ -93,17 +93,17 @@
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title"><i class="bi bi-collection"></i> <span x-text="form.orig ? 'Edit security group' : 'New security group'"></span></h5>
+                        <h5 class="modal-title"><i class="bi bi-collection"></i> <span x-text="form.orig ? '编辑安全组' : '新建安全组'"></span></h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
-                        <div class="field"><label>Name</label><input type="text" class="inp mono" x-model="form.group" maxlength="18" placeholder="webservers"></div>
-                        <div class="field mb-0"><label>Comment</label><input type="text" class="inp" x-model="form.comment"></div>
+                        <div class="field"><label>名称</label><input type="text" class="inp mono" x-model="form.group" maxlength="18" placeholder="webservers"></div>
+                        <div class="field mb-0"><label>备注</label><input type="text" class="inp" x-model="form.comment"></div>
                         <div class="text-danger small mt-2" x-show="formError" x-text="formError"></div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
-                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> Save</button>
+                        <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> 保存</button>
                     </div>
                 </div>
             </div>
@@ -115,20 +115,20 @@
     <div x-show="tab === 'aliases'" x-data="fwAliases()" x-cloak>
         <div class="card-x mt-3">
             <div class="cx-head">
-                <i class="bi bi-tag" style="color:var(--accent)"></i><span class="cx-title">Aliases</span>
-                <span class="text-faint ms-2" style="font-size:12px">Named addresses; use the name as a rule's source or destination.</span>
-                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="Refresh">
+                <i class="bi bi-tag" style="color:var(--accent)"></i><span class="cx-title">地址别名</span>
+                <span class="text-faint ms-2" style="font-size:12px">为地址命名后，可将别名用作规则的源地址或目标地址。</span>
+                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="刷新">
                     <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
                 </button>
-                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> New alias</button>
+                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> 新建别名</button>
             </div>
             <div class="cx-body tight">
                 {{ load_state('aliases') }}
                 <template x-if="!loading && !error && !aliases.length">
-                    <div class="empty-hint"><i class="bi bi-tag"></i><p class="mb-0">No aliases</p></div>
+                    <div class="empty-hint"><i class="bi bi-tag"></i><p class="mb-0">没有地址别名</p></div>
                 </template>
                 <table class="tbl" x-show="aliases.length">
-                    <thead><tr><th>Name</th><th>IP / CIDR</th><th>Comment</th><th style="text-align:right">Actions</th></tr></thead>
+                    <thead><tr><th>名称</th><th>IP / CIDR</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
                     <tbody>
                         <template x-for="a in aliases" :key="a.name">
                             <tr>
@@ -136,8 +136,8 @@
                                 <td class="mono" style="font-size:12px" x-text="a.cidr"></td>
                                 <td class="text-faint" style="font-size:12px" x-text="a.comment || ''"></td>
                                 <td style="text-align:right;white-space:nowrap">
-                                    <button class="btn-x sm" @click="open(a)" :disabled="busy" title="Edit alias"><i class="bi bi-pencil"></i></button>
-                                    <button class="btn-x sm danger" @click="remove(a)" :disabled="busy" title="Delete alias"><i class="bi bi-trash"></i></button>
+                                    <button class="btn-x sm" @click="open(a)" :disabled="busy" title="编辑别名"><i class="bi bi-pencil"></i></button>
+                                    <button class="btn-x sm danger" @click="remove(a)" :disabled="busy" title="删除别名"><i class="bi bi-trash"></i></button>
                                 </td>
                             </tr>
                         </template>
@@ -150,18 +150,18 @@
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title"><i class="bi bi-tag"></i> <span x-text="form.orig ? 'Edit alias' : 'New alias'"></span></h5>
+                        <h5 class="modal-title"><i class="bi bi-tag"></i> <span x-text="form.orig ? '编辑别名' : '新建别名'"></span></h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
-                        <div class="field"><label>Name</label><input type="text" class="inp mono" x-model="form.name" maxlength="64" placeholder="office-lan"></div>
+                        <div class="field"><label>名称</label><input type="text" class="inp mono" x-model="form.name" maxlength="64" placeholder="office-lan"></div>
                         <div class="field"><label>IP / CIDR</label><input type="text" class="inp mono" x-model="form.cidr" placeholder="192.168.10.0/24"></div>
-                        <div class="field mb-0"><label>Comment</label><input type="text" class="inp" x-model="form.comment"></div>
+                        <div class="field mb-0"><label>备注</label><input type="text" class="inp" x-model="form.comment"></div>
                         <div class="text-danger small mt-2" x-show="formError" x-text="formError"></div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
-                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> Save</button>
+                        <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> 保存</button>
                     </div>
                 </div>
             </div>
@@ -173,20 +173,20 @@
     <div x-show="tab === 'ipsets'" x-data="fwIpsets()" x-cloak>
         <div class="card-x mt-3">
             <div class="cx-head">
-                <i class="bi bi-hdd-network" style="color:var(--accent)"></i><span class="cx-title">IP Sets</span>
-                <span class="text-faint ms-2" style="font-size:12px">Groups of addresses; use <code>+name</code> as a rule's source or destination.</span>
-                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="Refresh">
+                <i class="bi bi-hdd-network" style="color:var(--accent)"></i><span class="cx-title">IP 集合</span>
+                <span class="text-faint ms-2" style="font-size:12px">将多个地址放入同一个集合，在规则中用 <code>+name</code> 引用它作为源地址或目标地址。</span>
+                <button class="icon-btn ms-auto" style="width:28px;height:28px;font-size:13px" @click="load()" :disabled="loading" title="刷新">
                     <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i>
                 </button>
-                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> New IP set</button>
+                <button class="btn-x sm primary" @click="open(null)" :disabled="busy"><i class="bi bi-plus-lg"></i> 新建 IP 集合</button>
             </div>
             <div class="cx-body tight">
                 {{ load_state('ipsets') }}
                 <template x-if="!loading && !error && !ipsets.length">
-                    <div class="empty-hint"><i class="bi bi-hdd-network"></i><p class="mb-0">No IP sets</p></div>
+                    <div class="empty-hint"><i class="bi bi-hdd-network"></i><p class="mb-0">没有 IP 集合</p></div>
                 </template>
                 <table class="tbl" x-show="ipsets.length">
-                    <thead><tr><th>Name</th><th>Entries</th><th>Comment</th><th style="text-align:right">Actions</th></tr></thead>
+                    <thead><tr><th>名称</th><th>条目</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
                     <tbody>
                         <template x-for="s in ipsets" :key="s.name">
                             <tr :style="selected === s.name ? 'background:var(--panel-hover)' : ''">
@@ -194,9 +194,9 @@
                                 <td class="mono text-faint" style="font-size:12px" x-text="(s.entries || []).length"></td>
                                 <td class="text-faint" style="font-size:12px" x-text="s.comment || ''"></td>
                                 <td style="text-align:right;white-space:nowrap">
-                                    <button class="btn-x sm" @click="selected = s.name" title="Show entries"><i class="bi bi-list-ul"></i> Entries</button>
-                                    <button class="btn-x sm" @click="open(s)" :disabled="busy" title="Rename / edit comment"><i class="bi bi-pencil"></i></button>
-                                    <button class="btn-x sm danger" @click="remove(s)" :disabled="busy" title="Delete IP set"><i class="bi bi-trash"></i></button>
+                                    <button class="btn-x sm" @click="selected = s.name" title="查看条目"><i class="bi bi-list-ul"></i> 条目</button>
+                                    <button class="btn-x sm" @click="open(s)" :disabled="busy" title="重命名或编辑备注"><i class="bi bi-pencil"></i></button>
+                                    <button class="btn-x sm danger" @click="remove(s)" :disabled="busy" title="删除 IP 集合"><i class="bi bi-trash"></i></button>
                                 </td>
                             </tr>
                         </template>
@@ -209,34 +209,34 @@
             <div class="card-x mt-3">
                 <div class="cx-head">
                     <i class="bi bi-list-ul" style="color:var(--accent)"></i>
-                    <span class="cx-title" x-text="'Entries of ' + current.name"></span>
+                    <span class="cx-title" x-text="'条目：' + current.name"></span>
                 </div>
                 <div class="cx-body tight">
                     <div class="d-flex flex-wrap gap-2 align-items-end px-3 pt-3">
-                        <div class="field mb-2"><label>IP / CIDR / alias</label>
+                        <div class="field mb-2"><label>IP / CIDR / 别名</label>
                             <input type="text" class="inp mono" style="min-width:200px" x-model="entry.cidr" placeholder="10.0.0.0/24" @keydown.enter="addEntry()"></div>
-                        <div class="field mb-2"><label>Comment</label>
+                        <div class="field mb-2"><label>备注</label>
                             <input type="text" class="inp" style="min-width:220px" x-model="entry.comment" @keydown.enter="addEntry()"></div>
                         <label class="d-flex align-items-center gap-2 mb-3" style="cursor:pointer;font-size:13px"
-                               title="Exclude this address from the set">
-                            <input type="checkbox" x-model="entry.nomatch"> nomatch
+                               title="从集合中排除此地址">
+                            <input type="checkbox" x-model="entry.nomatch"> 排除
                         </label>
-                        <button class="btn-x sm primary mb-3" @click="addEntry()" :disabled="busy || !entry.cidr.trim()"><i class="bi bi-plus-lg"></i> Add</button>
+                        <button class="btn-x sm primary mb-3" @click="addEntry()" :disabled="busy || !entry.cidr.trim()"><i class="bi bi-plus-lg"></i> 添加</button>
                     </div>
                     <template x-if="!current.entries.length">
-                        <div class="empty-hint"><i class="bi bi-list-ul"></i><p class="mb-0">No entries</p></div>
+                        <div class="empty-hint"><i class="bi bi-list-ul"></i><p class="mb-0">没有条目</p></div>
                     </template>
                     <table class="tbl" x-show="current.entries.length">
-                        <thead><tr><th>IP / CIDR</th><th>nomatch</th><th>Comment</th><th style="text-align:right">Actions</th></tr></thead>
+                        <thead><tr><th>IP / CIDR</th><th>排除</th><th>备注</th><th style="text-align:right">操作</th></tr></thead>
                         <tbody>
                             <template x-for="e in current.entries" :key="e.cidr">
                                 <tr>
                                     <td class="mono" x-text="e.cidr"></td>
-                                    <td><span class="tag" x-show="Number(e.nomatch)">nomatch</span></td>
+                                    <td><span class="tag" x-show="Number(e.nomatch)">排除</span></td>
                                     <td class="text-faint" style="font-size:12px" x-text="e.comment || ''"></td>
                                     <td style="text-align:right;white-space:nowrap">
-                                        <button class="btn-x sm" @click="openEntry(e)" :disabled="busy" title="Edit entry"><i class="bi bi-pencil"></i></button>
-                                        <button class="btn-x sm danger" @click="removeEntry(e)" :disabled="busy" title="Remove entry"><i class="bi bi-trash"></i></button>
+                                        <button class="btn-x sm" @click="openEntry(e)" :disabled="busy" title="编辑条目"><i class="bi bi-pencil"></i></button>
+                                        <button class="btn-x sm danger" @click="removeEntry(e)" :disabled="busy" title="移除条目"><i class="bi bi-trash"></i></button>
                                     </td>
                                 </tr>
                             </template>
@@ -250,17 +250,17 @@
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title"><i class="bi bi-hdd-network"></i> <span x-text="form.orig ? 'Edit IP set' : 'New IP set'"></span></h5>
+                        <h5 class="modal-title"><i class="bi bi-hdd-network"></i> <span x-text="form.orig ? '编辑 IP 集合' : '新建 IP 集合'"></span></h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
-                        <div class="field"><label>Name</label><input type="text" class="inp mono" x-model="form.name" maxlength="64" placeholder="admins"></div>
-                        <div class="field mb-0"><label>Comment</label><input type="text" class="inp" x-model="form.comment"></div>
+                        <div class="field"><label>名称</label><input type="text" class="inp mono" x-model="form.name" maxlength="64" placeholder="admins"></div>
+                        <div class="field mb-0"><label>备注</label><input type="text" class="inp" x-model="form.comment"></div>
                         <div class="text-danger small mt-2" x-show="formError" x-text="formError"></div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
-                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> Save</button>
+                        <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                        <button type="button" class="btn-x primary" @click="save()" :disabled="busy"><i class="bi bi-check-lg"></i> 保存</button>
                     </div>
                 </div>
             </div>
@@ -269,19 +269,19 @@
             <div class="modal-dialog">
                 <div class="modal-content">
                     <div class="modal-header">
-                        <h5 class="modal-title"><i class="bi bi-pencil"></i> Edit <span class="mono" x-text="entryEdit.cidr"></span></h5>
+                        <h5 class="modal-title"><i class="bi bi-pencil"></i> 编辑 <span class="mono" x-text="entryEdit.cidr"></span></h5>
                         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                     </div>
                     <div class="modal-body">
-                        <div class="field"><label>Comment</label><input type="text" class="inp" x-model="entryEdit.comment"></div>
+                        <div class="field"><label>备注</label><input type="text" class="inp" x-model="entryEdit.comment"></div>
                         <label class="d-flex align-items-center gap-2" style="cursor:pointer">
-                            <input type="checkbox" x-model="entryEdit.nomatch"> nomatch (exclude this address)
+                            <input type="checkbox" x-model="entryEdit.nomatch"> 排除该地址
                         </label>
                         <div class="text-danger small mt-2" x-show="formError" x-text="formError"></div>
                     </div>
                     <div class="modal-footer">
-                        <button type="button" class="btn-x" data-bs-dismiss="modal">Cancel</button>
-                        <button type="button" class="btn-x primary" @click="saveEntry()" :disabled="busy"><i class="bi bi-check-lg"></i> Save</button>
+                        <button type="button" class="btn-x" data-bs-dismiss="modal">取消</button>
+                        <button type="button" class="btn-x primary" @click="saveEntry()" :disabled="busy"><i class="bi bi-check-lg"></i> 保存</button>
                     </div>
                 </div>
             </div>

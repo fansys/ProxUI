@@ -211,7 +211,7 @@ class TestRestoreEndpoint(unittest.TestCase):
             {"volid": QEMU_VOLID, "node": "test-node", "vmid": 100, "force": True}
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIn("confirmed", json.loads(response.data)["error"])
+        self.assertIn("必须明确确认覆盖", json.loads(response.data)["error"])
         self.mock_connection.nodes.return_value.qemu.post.assert_not_called()
 
     def test_force_rejected_when_confirmation_names_another_vmid(self):

@@ -4409,7 +4409,7 @@ def backups():
             guests=[],
             totals={},
             pools=[],
-            error="No Proxmox connection available.",
+            error="无法连接 Proxmox。",
         )
 
     error = None
@@ -6304,10 +6304,10 @@ def _fw_rules_target(node, vmid, group):
     """
     if group is not None:
         if not _FW_GROUP_NAME_RE.match(group):
-            return "group", None, (jsonify({"error": "Invalid group name"}), 400)
+            return "group", None, (jsonify({"error": "安全组名称无效"}), 400)
         proxmox = _any_live_connection()
         if not proxmox:
-            return "group", None, (jsonify({"error": "No live connection"}), 503)
+            return "group", None, (jsonify({"error": "没有可用的 Proxmox 连接"}), 503)
         return "group", proxmox.cluster.firewall.groups(group), None
     scope, fw, _proxmox, _guest, err = _fw_target(node, vmid)
     return scope, (fw.rules if fw is not None else None), err
@@ -6322,22 +6322,22 @@ def _fw_rule_params(data, editing):
     params, delete = {}, []
     rule_type = (data.get("type") or "").strip()
     if rule_type not in _FW_RULE_TYPES:
-        return None, None, f"type must be one of {', '.join(_FW_RULE_TYPES)}"
+        return None, None, f"规则方向必须为以下值之一：{', '.join(_FW_RULE_TYPES)}"
     params["type"] = rule_type
 
     action = (data.get("action") or "").strip()
     if rule_type == "group":
         if not _FW_GROUP_NAME_RE.match(action):
-            return None, None, "A group rule needs a security group name as action"
+            return None, None, "安全组规则必须指定安全组名称"
     elif action not in _FW_POLICIES:
-        return None, None, f"action must be one of {', '.join(_FW_POLICIES)}"
+        return None, None, f"规则动作必须为以下值之一：{', '.join(_FW_POLICIES)}"
     params["action"] = action
 
     for key in _FW_RULE_TEXT_FIELDS:
         value = data.get(key)
         value = "" if value is None else str(value).strip()
         if "\n" in value or "\r" in value or len(value) > 512:
-            return None, None, f"Invalid value for {key}"
+            return None, None, f"{key} 的值无效"
         if value:
             params[key] = value
         elif editing:
@@ -6346,7 +6346,7 @@ def _fw_rule_params(data, editing):
     log = (data.get("log") or "").strip()
     if log:
         if log not in _FW_LOG_LEVELS:
-            return None, None, "Invalid log level"
+            return None, None, "日志级别无效"
         params["log"] = log
     elif editing:
         delete.append("log")
@@ -6429,9 +6429,9 @@ def api_firewall_options(node=None, vmid=None):
         elif value in allowed:
             params[key] = value
         else:
-            return jsonify({"error": f"Invalid value for {key}"}), 400
+            return jsonify({"error": f"{key} 的值无效"}), 400
     if not params and not delete:
-        return jsonify({"error": "Nothing to change"}), 400
+        return jsonify({"error": "没有可保存的更改"}), 400
     if delete:
         params["delete"] = ",".join(delete)
     if data.get("digest"):
@@ -6440,7 +6440,7 @@ def api_firewall_options(node=None, vmid=None):
         fw.options.put(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": "Firewall options saved."})
+    return jsonify({"success": True, "message": "已保存防火墙选项。"})
 
 
 @app.route("/api/cluster/firewall/rules", methods=["GET", "POST"])
@@ -6469,7 +6469,7 @@ def api_firewall_rules(node=None, vmid=None, group=None):
         rules_ep.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": "Firewall rule added."})
+    return jsonify({"success": True, "message": "已添加防火墙规则。"})
 
 
 @app.route("/api/cluster/firewall/rules/<int:pos>", methods=["PUT", "DELETE"])
@@ -6492,15 +6492,15 @@ def api_firewall_rule(pos, node=None, vmid=None, group=None):
             rules_ep(pos).delete(**params)
         except Exception as e:
             return _proxmox_error_response(e)
-        return jsonify({"success": True, "message": "Firewall rule deleted."})
+        return jsonify({"success": True, "message": "已删除防火墙规则。"})
 
     data = request.get_json(silent=True) or {}
     move = data.get("move")
     if move:
         if move not in ("up", "down"):
-            return jsonify({"error": "move must be 'up' or 'down'"}), 400
+            return jsonify({"error": "移动方向必须是 up 或 down"}), 400
         if move == "up" and pos == 0:
-            return jsonify({"error": "Rule is already first"}), 400
+            return jsonify({"error": "该规则已在首位"}), 400
         # PVE inserts the rule before the rule that is at `moveto` in the
         # original list, so one step down means skipping past pos + 1.
         params = {"moveto": pos - 1 if move == "up" else pos + 2}
@@ -6510,7 +6510,7 @@ def api_firewall_rule(pos, node=None, vmid=None, group=None):
             rules_ep(pos).put(**params)
         except Exception as e:
             return _proxmox_error_response(e)
-        return jsonify({"success": True, "message": "Firewall rule moved."})
+        return jsonify({"success": True, "message": "已移动防火墙规则。"})
 
     if set(data) <= {"enable", "digest"} and "enable" in data:
         params = {"enable": 1 if data["enable"] else 0}
@@ -6526,17 +6526,17 @@ def api_firewall_rule(pos, node=None, vmid=None, group=None):
         rules_ep(pos).put(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": "Firewall rule saved."})
+    return jsonify({"success": True, "message": "已保存防火墙规则。"})
 
 
 @app.route("/api/vm/<node>/<vmid>/firewall/nics/<key>", methods=["PUT"])
 def api_firewall_nic(node, vmid, key):
     """Set or clear the firewall=1 flag on one guest NIC, keeping its other settings."""
     if not re.match(r"^net\d+$", key):
-        return jsonify({"error": "Invalid interface key"}), 400
+        return jsonify({"error": "网络接口标识无效"}), 400
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
     guest = _guest_endpoint(proxmox, node, vmid, _guest_type(proxmox, node, vmid))
     enable = bool((request.get_json(silent=True) or {}).get("firewall"))
 
@@ -6544,7 +6544,7 @@ def api_firewall_nic(node, vmid, key):
         config = guest.config.get() or {}
         value = config.get(key)
         if not value:
-            return jsonify({"error": f"{key} not found"}), 404
+            return jsonify({"error": f"找不到接口 {key}"}), 404
         parts = [p for p in str(value).split(",") if not p.startswith("firewall=")]
         if enable:
             parts.append("firewall=1")
@@ -6559,15 +6559,14 @@ def api_firewall_nic(node, vmid, key):
     except Exception as e:
         return _proxmox_error_response(e)
 
-    state = "on" if enable else "off"
+    state = "启用" if enable else "禁用"
     if applied:
-        return jsonify({"success": True, "message": f"Firewall {state} for {key}."})
+        return jsonify({"success": True, "message": f"已{state}接口 {key} 的防火墙。"})
     return jsonify(
         {
             "success": True,
             "pending": True,
-            "message": f"Firewall {state} for {key} saved as a pending change; "
-            "it applies after the guest restarts.",
+            "message": f"已保存{state}接口 {key} 防火墙的更改，将在虚拟机或容器重启后生效。",
         }
     )
 
@@ -6593,7 +6592,7 @@ def api_firewall_groups():
     """List security groups, or create one."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if request.method == "GET":
         try:
             groups = fw.groups.get() or []
@@ -6608,13 +6607,13 @@ def api_firewall_groups():
         return (
             jsonify(
                 {
-                    "error": "Group name: 2-18 chars, letter first, then letters, digits, - or _"
+                    "error": "安全组名称须为 2 至 18 个字符，以字母开头，仅可包含字母、数字、连字符和下划线。"
                 }
             ),
             400,
         )
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     params = {"group": name}
     if comment:
         params["comment"] = comment
@@ -6622,7 +6621,7 @@ def api_firewall_groups():
         fw.groups.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Security group '{name}' created."})
+    return jsonify({"success": True, "message": f"已创建安全组「{name}」。"})
 
 
 @app.route("/api/cluster/firewall/groups/<group>", methods=["PUT", "DELETE"])
@@ -6630,25 +6629,25 @@ def api_firewall_group(group):
     """Rename / re-comment a security group, or delete it (PVE refuses non-empty ones)."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if not _FW_GROUP_NAME_RE.match(group):
-        return jsonify({"error": "Invalid group name"}), 400
+        return jsonify({"error": "安全组名称无效"}), 400
     if request.method == "DELETE":
         try:
             fw.groups(group).delete()
         except Exception as e:
             return _proxmox_error_response(e)
         return jsonify(
-            {"success": True, "message": f"Security group '{group}' deleted."}
+            {"success": True, "message": f"已删除安全组「{group}」。"}
         )
 
     data = request.get_json(silent=True) or {}
     new_name = str(data.get("group") or group).strip()
     comment = _fw_comment(data)
     if not _FW_GROUP_NAME_RE.match(new_name):
-        return jsonify({"error": "Invalid group name"}), 400
+        return jsonify({"error": "安全组名称无效"}), 400
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     # PVE updates a group through POST with rename=<current name>; renaming to
     # the same name just changes the comment.
     params = {"group": new_name, "rename": group, "comment": comment}
@@ -6658,7 +6657,7 @@ def api_firewall_group(group):
         fw.groups.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Security group '{new_name}' saved."})
+    return jsonify({"success": True, "message": f"已保存安全组「{new_name}」。"})
 
 
 @app.route("/api/cluster/firewall/aliases", methods=["GET", "POST"])
@@ -6666,7 +6665,7 @@ def api_firewall_aliases():
     """List aliases, or create one."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if request.method == "GET":
         try:
             aliases = fw.aliases.get() or []
@@ -6681,14 +6680,14 @@ def api_firewall_aliases():
     if not _FW_OBJECT_NAME_RE.match(name):
         return (
             jsonify(
-                {"error": "Alias name: letter first, then letters, digits, - or _"}
+                {"error": "别名须以字母开头，仅可包含字母、数字、连字符和下划线。"}
             ),
             400,
         )
     if not _FW_CIDR_RE.match(cidr):
-        return jsonify({"error": "An IP address or CIDR is required"}), 400
+        return jsonify({"error": "请输入 IP 地址或 CIDR 网段。"}), 400
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     params = {"name": name, "cidr": cidr}
     if comment:
         params["comment"] = comment
@@ -6696,7 +6695,7 @@ def api_firewall_aliases():
         fw.aliases.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Alias '{name}' created."})
+    return jsonify({"success": True, "message": f"已创建地址别名「{name}」。"})
 
 
 @app.route("/api/cluster/firewall/aliases/<name>", methods=["PUT", "DELETE"])
@@ -6704,9 +6703,9 @@ def api_firewall_alias(name):
     """Edit (optionally rename) or delete an alias."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if not _FW_OBJECT_NAME_RE.match(name):
-        return jsonify({"error": "Invalid alias name"}), 400
+        return jsonify({"error": "地址别名无效"}), 400
     if request.method == "DELETE":
         params = {}
         if request.args.get("digest"):
@@ -6715,18 +6714,18 @@ def api_firewall_alias(name):
             fw.aliases(name).delete(**params)
         except Exception as e:
             return _proxmox_error_response(e)
-        return jsonify({"success": True, "message": f"Alias '{name}' deleted."})
+        return jsonify({"success": True, "message": f"已删除地址别名「{name}」。"})
 
     data = request.get_json(silent=True) or {}
     cidr = str(data.get("cidr") or "").strip()
     new_name = str(data.get("name") or name).strip()
     comment = _fw_comment(data)
     if not _FW_CIDR_RE.match(cidr):
-        return jsonify({"error": "An IP address or CIDR is required"}), 400
+        return jsonify({"error": "请输入 IP 地址或 CIDR 网段。"}), 400
     if not _FW_OBJECT_NAME_RE.match(new_name):
-        return jsonify({"error": "Invalid alias name"}), 400
+        return jsonify({"error": "地址别名无效"}), 400
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     params = {"cidr": cidr, "comment": comment}
     if new_name != name:
         params["rename"] = new_name
@@ -6736,7 +6735,7 @@ def api_firewall_alias(name):
         fw.aliases(name).put(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Alias '{new_name}' saved."})
+    return jsonify({"success": True, "message": f"已保存地址别名「{new_name}」。"})
 
 
 @app.route("/api/cluster/firewall/ipsets", methods=["GET", "POST"])
@@ -6744,7 +6743,7 @@ def api_firewall_ipsets():
     """List IP sets (with their entries), or create one."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if request.method == "GET":
         try:
             ipsets = fw.ipset.get() or []
@@ -6762,12 +6761,12 @@ def api_firewall_ipsets():
     if not _FW_OBJECT_NAME_RE.match(name):
         return (
             jsonify(
-                {"error": "IP set name: letter first, then letters, digits, - or _"}
+                {"error": "IP 集合名称须以字母开头，仅可包含字母、数字、连字符和下划线。"}
             ),
             400,
         )
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     params = {"name": name}
     if comment:
         params["comment"] = comment
@@ -6775,7 +6774,7 @@ def api_firewall_ipsets():
         fw.ipset.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"IP set '{name}' created."})
+    return jsonify({"success": True, "message": f"已创建 IP 集合「{name}」。"})
 
 
 @app.route("/api/cluster/firewall/ipsets/<name>", methods=["PUT", "DELETE"])
@@ -6783,9 +6782,9 @@ def api_firewall_ipset(name):
     """Rename / re-comment an IP set, or delete it together with its entries."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if not _FW_OBJECT_NAME_RE.match(name):
-        return jsonify({"error": "Invalid IP set name"}), 400
+        return jsonify({"error": "IP 集合名称无效"}), 400
     if request.method == "DELETE":
         try:
             # Without force PVE refuses to delete an IP set that has entries;
@@ -6793,15 +6792,15 @@ def api_firewall_ipset(name):
             fw.ipset(name).delete(force=1)
         except Exception as e:
             return _proxmox_error_response(e)
-        return jsonify({"success": True, "message": f"IP set '{name}' deleted."})
+        return jsonify({"success": True, "message": f"已删除 IP 集合「{name}」。"})
 
     data = request.get_json(silent=True) or {}
     new_name = str(data.get("name") or name).strip()
     comment = _fw_comment(data)
     if not _FW_OBJECT_NAME_RE.match(new_name):
-        return jsonify({"error": "Invalid IP set name"}), 400
+        return jsonify({"error": "IP 集合名称无效"}), 400
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     # Same as groups: POST with rename=<current name> updates in place.
     params = {"name": new_name, "rename": name, "comment": comment}
     if data.get("digest"):
@@ -6810,7 +6809,7 @@ def api_firewall_ipset(name):
         fw.ipset.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"IP set '{new_name}' saved."})
+    return jsonify({"success": True, "message": f"已保存 IP 集合「{new_name}」。"})
 
 
 @app.route("/api/cluster/firewall/ipsets/<name>/entries", methods=["POST"])
@@ -6821,14 +6820,14 @@ def api_firewall_ipset_entry(name, cidr=None):
     """Add, edit (comment / nomatch) or remove one IP set entry."""
     fw = _fw_cluster()
     if fw is None:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     if not _FW_OBJECT_NAME_RE.match(name):
-        return jsonify({"error": "Invalid IP set name"}), 400
+        return jsonify({"error": "IP 集合名称无效"}), 400
     data = request.get_json(silent=True) or {}
     if request.method == "POST":
         cidr = str(data.get("cidr") or "").strip()
     if not cidr or not _FW_CIDR_RE.match(cidr):
-        return jsonify({"error": "An IP address, CIDR or alias is required"}), 400
+        return jsonify({"error": "请输入 IP 地址、CIDR 网段或别名。"}), 400
     # PVE's own UI puts the CIDR into the path unencoded (slash included).
     entry = fw.ipset(name)(cidr)
 
@@ -6840,24 +6839,24 @@ def api_firewall_ipset_entry(name, cidr=None):
             entry.delete(**params)
         except Exception as e:
             return _proxmox_error_response(e)
-        return jsonify({"success": True, "message": f"Removed {cidr} from '{name}'."})
+        return jsonify({"success": True, "message": f"已从 IP 集合「{name}」移除 {cidr}。"})
 
     comment = _fw_comment(data)
     if comment is None:
-        return jsonify({"error": "Invalid comment"}), 400
+        return jsonify({"error": "备注无效"}), 400
     params = {"nomatch": 1 if data.get("nomatch") else 0}
     try:
         if request.method == "POST":
             if comment:
                 params["comment"] = comment
             fw.ipset(name).post(cidr=cidr, **params)
-            msg = f"Added {cidr} to '{name}'."
+            msg = f"已将 {cidr} 添加到 IP 集合「{name}」。"
         else:
             params["comment"] = comment
             if data.get("digest"):
                 params["digest"] = str(data["digest"])
             entry.put(**params)
-            msg = f"Saved {cidr} in '{name}'."
+            msg = f"已保存 IP 集合「{name}」中的 {cidr}。"
     except Exception as e:
         return _proxmox_error_response(e)
     return jsonify({"success": True, "message": msg})
@@ -6868,7 +6867,7 @@ def api_firewall_choices():
     """Macros, security groups, aliases and IP sets for the rule editor's pickers."""
     proxmox = _any_live_connection()
     if not proxmox:
-        return jsonify({"error": "No live connection"}), 503
+        return jsonify({"error": "没有可用的 Proxmox 连接"}), 503
     try:
         macros = proxmox.cluster.firewall.macros.get() or []
         groups = proxmox.cluster.firewall.groups.get() or []
@@ -7814,9 +7813,8 @@ def vm_console(node, vmid):
 # =============================================================================
 
 SHELL_TOKEN_AUTH_MESSAGE = (
-    "This node's connection uses an API token. Proxmox only issues console "
-    "(termproxy) tickets to username/password logins, so the terminal is not "
-    "available. Reconnect this cluster with a username and password to use it."
+    "此节点使用 API 令牌连接。Proxmox 只为使用用户名和密码登录的会话签发终端（termproxy）票据。"
+    "请使用用户名和密码重新连接集群后再打开终端。"
 )
 
 
@@ -7857,8 +7855,8 @@ def _create_shell_session(node, term_path, ws_path, params=None, timeout=20):
     )
     if r.status_code == 403:
         raise SnippetWriteError(
-            "Proxmox denied the console session — the API user needs the "
-            "'Sys.Console' privilege on the node (or 'VM.Console' on the guest)."
+            "Proxmox 拒绝开启终端会话。API 用户需要有节点的 Sys.Console 权限，"
+            "或者虚拟机或容器的 VM.Console 权限。"
         )
     r.raise_for_status()
     d = r.json()["data"]
@@ -7888,7 +7886,7 @@ def _shell_session_response(node, term_path, ws_path, params=None):
     except SnippetWriteError as e:
         return jsonify({"error": str(e)}), 400
     except Exception as e:
-        return jsonify({"error": f"Failed to open terminal session: {e}"}), 500
+        return jsonify({"error": f"打开终端会话失败：{e}"}), 500
     return jsonify(
         {
             "success": True,
@@ -7903,7 +7901,7 @@ def api_node_shell_ticket(node):
     """Open a root shell session on a node via termproxy."""
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
 
     return _shell_session_response(
         node,
@@ -7917,7 +7915,7 @@ def api_vm_shell_ticket(node, vmid):
     """Open a guest terminal: LXC console, or a QEMU serial terminal."""
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
 
     vm_type = "qemu"
     try:
@@ -7930,7 +7928,7 @@ def api_vm_shell_ticket(node, vmid):
         try:
             config = proxmox.nodes(node).qemu(vmid).config.get()
         except Exception as e:
-            return jsonify({"error": f"Failed to read VM config: {e}"}), 500
+            return jsonify({"error": f"读取虚拟机配置失败：{e}"}), 500
         serial = next(
             (p for p in ("serial0", "serial1", "serial2", "serial3") if config.get(p)),
             None,
@@ -7940,10 +7938,8 @@ def api_vm_shell_ticket(node, vmid):
                 jsonify(
                     {
                         "error": (
-                            "This VM has no serial port, so it has no serial "
-                            "terminal. Add a serial port (e.g. serial0: socket) "
-                            "to the VM and configure a getty inside the guest, "
-                            "or use the graphical console instead."
+                            "此虚拟机没有串口，无法打开串口控制台。请添加串口（例如 serial0: socket），"
+                            "并在虚拟机内配置 getty，或改用图形控制台。"
                         ),
                         "no_serial": True,
                     }
@@ -8066,7 +8062,7 @@ def shell_websocket_proxy(ws, session_id):
 def node_shell(node):
     """Terminal page for a node's root shell."""
     if not get_proxmox_connection(node, auto_renew=True):
-        flash("Proxmox connection not available")
+        flash("无法连接 Proxmox")
         return redirect(url_for("index"))
 
     return render_template(
@@ -8074,7 +8070,7 @@ def node_shell(node):
         node=node,
         vmid=None,
         target_name=node,
-        subtitle="Node shell",
+        subtitle="节点终端",
         ticket_url=url_for("api_node_shell_ticket", node=node),
         back_url=url_for("node_detail", node=node),
         token_auth=_shell_uses_token_auth(node),
@@ -8087,7 +8083,7 @@ def vm_shell(node, vmid):
     """Terminal page for an LXC console or a QEMU serial console."""
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        flash("Proxmox connection not available")
+        flash("无法连接 Proxmox")
         return redirect(url_for("index"))
 
     vm_type = "qemu"
@@ -8098,7 +8094,7 @@ def vm_shell(node, vmid):
         try:
             config = proxmox.nodes(node).lxc(vmid).config.get()
         except Exception as e:
-            flash(f"Error loading terminal: {e}")
+            flash(f"加载终端失败：{e}")
             return redirect(url_for("vm_detail", node=node, vmid=vmid))
 
     name = config.get("name") or config.get("hostname") or f"VM {vmid}"
@@ -8107,7 +8103,7 @@ def vm_shell(node, vmid):
         node=node,
         vmid=vmid,
         target_name=name,
-        subtitle="Serial console" if vm_type == "qemu" else "Container console",
+        subtitle="串口控制台" if vm_type == "qemu" else "容器控制台",
         ticket_url=url_for("api_vm_shell_ticket", node=node, vmid=vmid),
         back_url=url_for("vm_detail", node=node, vmid=vmid),
         console_url=url_for("vm_console", node=node, vmid=vmid),
@@ -8482,14 +8478,14 @@ def api_activity_item(item_id):
         try:
             item = _task_detail(item_id)
         except Exception as e:
-            return jsonify({"error": f"Failed to load task: {e}"}), 500
+            return jsonify({"error": f"加载任务失败：{e}"}), 500
         if not item:
-            return jsonify({"error": "Invalid task ID"}), 400
+            return jsonify({"error": "任务 ID 无效"}), 400
         return jsonify(item)
 
     job = job_queue.get_job(item_id)
     if not job:
-        return jsonify({"error": "Job not found"}), 404
+        return jsonify({"error": "找不到后台任务"}), 404
     pve_by_upid = {}
     if job["upids"]:
         proxmox = _activity_connection()
@@ -10970,14 +10966,14 @@ def api_node_reboot_status(node):
             return (
                 jsonify(
                     {
-                        "error": f"Could not resolve {node}'s own address via cluster status."
+                        "error": f"无法从集群状态中解析节点 {node} 的地址。"
                     }
                 ),
                 502,
             )
         client = _ssh_connect_root(node, timeout=20, host=host)
     except Exception as e:
-        return jsonify({"error": f"SSH connection failed: {e}"}), 502
+        return jsonify({"error": f"SSH 连接失败：{e}"}), 502
     try:
         reboot_required, reboot_packages = _check_reboot_required(client)
     except Exception as e:
@@ -11000,10 +10996,10 @@ def run_node_upgrade_job(job_id, node, host, proxmox):
         # ``host`` and ``proxmox`` are captured while the request is on the
         # selected cluster. Do not re-read process-global cluster state here:
         # users can switch clusters while this background job is starting.
-        job_queue.add_step(job_id, f"Connecting to {node} ({host}) via SSH...")
+        job_queue.add_step(job_id, f"正在通过 SSH 连接节点 {node}（{host}）…")
         client = _ssh_connect_root(node, timeout=20, host=host)
     except Exception as e:
-        job_queue.set_failed(job_id, f"SSH connection failed: {e}")
+        job_queue.set_failed(job_id, f"SSH 连接失败：{e}")
         return
 
     try:
@@ -11021,14 +11017,14 @@ def run_node_upgrade_job(job_id, node, host, proxmox):
         )
         job_queue.add_step(
             job_id,
-            "Running apt-get update && apt-get dist-upgrade (non-interactive)...",
+            "正在以非交互模式运行 apt-get update 和 apt-get dist-upgrade…",
         )
         rc = _ssh_stream_command(client, job_id, upgrade_cmd)
         if rc != 0:
-            job_queue.set_failed(job_id, f"apt-get exited with status {rc}")
+            job_queue.set_failed(job_id, f"apt-get 退出，状态码为 {rc}")
             return
 
-        job_queue.add_step(job_id, "Removing unused packages (apt-get autoremove)...")
+        job_queue.add_step(job_id, "正在移除不再使用的软件包（apt-get autoremove）…")
         autoremove_cmd = (
             "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; "
             "apt-get -y autoremove"
@@ -11037,11 +11033,11 @@ def run_node_upgrade_job(job_id, node, host, proxmox):
         if rc_autoremove != 0:
             job_queue.add_step(
                 job_id,
-                f"apt-get autoremove exited with status {rc_autoremove} (continuing)",
+                f"apt-get autoremove 退出，状态码为 {rc_autoremove}，将继续执行。",
             )
 
         job_queue.add_step(
-            job_id, "Cleaning downloaded package files (apt-get autoclean)..."
+            job_id, "正在清理下载的软件包（apt-get autoclean）…"
         )
         autoclean_cmd = (
             "export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a; "
@@ -11051,24 +11047,24 @@ def run_node_upgrade_job(job_id, node, host, proxmox):
         if rc_autoclean != 0:
             job_queue.add_step(
                 job_id,
-                f"apt-get autoclean exited with status {rc_autoclean} (continuing)",
+                f"apt-get autoclean 退出，状态码为 {rc_autoclean}，将继续执行。",
             )
 
-        job_queue.add_step(job_id, "Refreshing Proxmox's package index cache...")
+        job_queue.add_step(job_id, "正在刷新 Proxmox 软件包索引缓存…")
         try:
             refresh_upid = proxmox.nodes(node).apt.update.post()
             _wait_apt_task(proxmox, node, refresh_upid)
         except Exception as e:
-            job_queue.add_step(job_id, f"Could not refresh Proxmox's apt cache: {e}")
+            job_queue.add_step(job_id, f"无法刷新 Proxmox 的 APT 缓存：{e}")
 
-        job_queue.add_step(job_id, "Checking whether a reboot is required...")
+        job_queue.add_step(job_id, "正在检查是否需要重启…")
         reboot_required, reboot_packages = _check_reboot_required(client)
         _set_node_reboot_status(node, reboot_required, reboot_packages)
 
         if reboot_required:
-            job_queue.add_step(job_id, "Reboot required to apply installed updates.")
+            job_queue.add_step(job_id, "需要重启才能应用已安装的更新。")
         else:
-            job_queue.add_step(job_id, "No reboot required.")
+            job_queue.add_step(job_id, "无需重启。")
 
         job_queue.set_completed(
             job_id,
@@ -11088,15 +11084,15 @@ def run_node_upgrade_job(job_id, node, host, proxmox):
 def api_node_apt_upgrade(node):
     """Start a background job that non-interactively applies pending apt updates on a node."""
     if DEMO_MODE:
-        return jsonify({"error": "Applying updates is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法安装更新"}), 403
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
     host = _node_address_from_connection(proxmox, node)
     if not host:
         return (
             jsonify(
-                {"error": f"Could not resolve {node}'s own address via cluster status."}
+                {"error": f"无法从集群状态中解析节点 {node} 的地址。"}
             ),
             502,
         )
@@ -11104,7 +11100,7 @@ def api_node_apt_upgrade(node):
     job_params = {"node": node, "cluster_id": current_cluster_id}
     job_id, created = job_queue.create_unique_job(
         job_type="node_apt_upgrade",
-        description=f"Apply updates on {node}",
+        description=f"在节点 {node} 上安装更新",
         params=job_params,
     )
     if not created:
@@ -11120,13 +11116,13 @@ def api_node_apt_upgrade(node):
 def api_node_reboot(node):
     """Reboot a node's host (not a guest) via the Proxmox API."""
     if DEMO_MODE:
-        return jsonify({"error": "Node reboot is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法重启节点"}), 403
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
     try:
         proxmox.nodes(node).status.post(command="reboot")
-        return jsonify({"success": True, "message": f"Reboot command sent to {node}."})
+        return jsonify({"success": True, "message": f"已向节点 {node} 发送重启命令。"})
     except Exception as e:
         return _proxmox_error_response(e)
 
@@ -11136,7 +11132,7 @@ def api_backups():
     """Re-read backup jobs, storages and stored backups without a page reload."""
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     try:
         jobs = sorted(proxmox.cluster.backup.get(), key=lambda j: j.get("id", ""))
         resources = [
@@ -11198,10 +11194,10 @@ def _vzdump_params(storage, mode, compress, extra=None):
 def api_backup_job_toggle(job_id):
     """Enable or disable a scheduled backup job."""
     if DEMO_MODE:
-        return jsonify({"error": "Changing backup jobs is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法更改备份任务"}), 403
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     enabled = 1 if (request.get_json(silent=True) or {}).get("enabled") else 0
     try:
         proxmox.cluster.backup(job_id).put(enabled=enabled)
@@ -11209,7 +11205,7 @@ def api_backup_job_toggle(job_id):
             {
                 "success": True,
                 "enabled": enabled,
-                "message": f"Backup job {job_id} {'enabled' if enabled else 'disabled'}.",
+                "message": f"已{'启用' if enabled else '禁用'}备份任务 {job_id}。",
             }
         )
     except Exception as e:
@@ -11224,27 +11220,27 @@ def api_backup_job_run(job_id):
     a vzdump per node that actually owns the selected guests.
     """
     if DEMO_MODE:
-        return jsonify({"error": "Running backups is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法运行备份"}), 403
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
 
     try:
         job = next(
             (j for j in proxmox.cluster.backup.get() if j.get("id") == job_id), None
         )
         if not job:
-            return jsonify({"error": f"Backup job {job_id} not found"}), 404
+            return jsonify({"error": f"找不到备份任务 {job_id}"}), 404
         vmids = set(_job_vmids(proxmox, job))
         if not vmids:
-            return jsonify({"error": "Job selects no guests"}), 400
+            return jsonify({"error": "此备份任务未选择任何虚拟机或容器"}), 400
 
         by_node = defaultdict(list)
         for r in proxmox.cluster.resources.get(type="vm"):
             if r.get("vmid") and int(r["vmid"]) in vmids:
                 by_node[r["node"]].append(int(r["vmid"]))
         if not by_node:
-            return jsonify({"error": "None of the job's guests exist"}), 400
+            return jsonify({"error": "备份任务选中的虚拟机和容器均已不存在"}), 400
     except Exception as e:
         return _proxmox_error_response(e)
 
@@ -11252,7 +11248,7 @@ def api_backup_job_run(job_id):
     for node, node_vmids in sorted(by_node.items()):
         node_proxmox = get_proxmox_connection(node, auto_renew=True)
         if not node_proxmox:
-            failed.append(f"{node}: no connection")
+            failed.append(f"{node}：无法连接")
             continue
         params = _vzdump_params(
             job.get("storage"),
@@ -11269,14 +11265,13 @@ def api_backup_job_run(job_id):
             failed.append(f"{node}: {e}")
 
     if not started:
-        return jsonify({"error": "; ".join(failed) or "Failed to start backup"}), 500
+        return jsonify({"error": "; ".join(failed) or "无法开始备份"}), 500
     return jsonify(
         {
             "success": True,
             "started": started,
             "failed": failed,
-            "message": f"Backup started for {len(vmids)} guest(s) on "
-            f"{len(started)} node(s).",
+            "message": f"已在 {len(started)} 个节点上开始备份，共选中 {len(vmids)} 台虚拟机和容器。",
         }
     )
 
@@ -11285,15 +11280,15 @@ def api_backup_job_run(job_id):
 def api_backup_guest_run(vmid):
     """Back up a single guest now."""
     if DEMO_MODE:
-        return jsonify({"error": "Running backups is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法运行备份"}), 403
     data = request.get_json(silent=True) or {}
     storage = data.get("storage")
     if not storage:
-        return jsonify({"error": "storage is required"}), 400
+        return jsonify({"error": "请选择存储"}), 400
 
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     try:
         guest = next(
             (
@@ -11306,12 +11301,12 @@ def api_backup_guest_run(vmid):
     except Exception as e:
         return _proxmox_error_response(e)
     if not guest:
-        return jsonify({"error": f"Guest {vmid} not found"}), 404
+        return jsonify({"error": f"找不到虚拟机或容器 {vmid}"}), 404
 
     node = guest["node"]
     node_proxmox = get_proxmox_connection(node, auto_renew=True)
     if not node_proxmox:
-        return jsonify({"error": f"No connection to {node}"}), 404
+        return jsonify({"error": f"无法连接节点 {node}"}), 404
     # remove=0 so a one-off backup never triggers the storage's prune rules.
     params = _vzdump_params(
         storage,
@@ -11326,7 +11321,7 @@ def api_backup_guest_run(vmid):
                 "success": True,
                 "upid": upid,
                 "node": node,
-                "message": f"Backup of {vmid} started on {node}.",
+                "message": f"已在节点 {node} 上开始备份 {vmid}。",
             }
         )
     except Exception as e:
@@ -11337,19 +11332,19 @@ def api_backup_guest_run(vmid):
 def api_backup_delete():
     """Delete one stored backup volume."""
     if DEMO_MODE:
-        return jsonify({"error": "Deleting backups is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法删除备份"}), 403
     data = request.get_json(silent=True) or {}
     volid, node = data.get("volid"), data.get("node")
     if not volid or not node:
-        return jsonify({"error": "volid and node are required"}), 400
+        return jsonify({"error": "必须提供备份卷 ID（volid）和节点"}), 400
 
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
     storage = volid.split(":", 1)[0]
     try:
         proxmox.nodes(node).storage(storage).content(volid).delete()
-        return jsonify({"success": True, "message": f"Deleted {volid}."})
+        return jsonify({"success": True, "message": f"已删除 {volid}。"})
     except Exception as e:
         return _proxmox_error_response(e)
 
@@ -11360,11 +11355,11 @@ def api_backup_content_config():
     volid = request.args.get("volid")
     node = request.args.get("node")
     if not volid or not node:
-        return jsonify({"error": "volid and node are required"}), 400
+        return jsonify({"error": "必须提供备份卷 ID（volid）和节点"}), 400
 
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": f"No connection to {node}"}), 404
+        return jsonify({"error": f"无法连接节点 {node}"}), 404
     try:
         config = proxmox.nodes(node).vzdump.extractconfig.get(volume=volid)
     except Exception as e:
@@ -11385,10 +11380,10 @@ def _parse_backup_volid(volid):
     (``lan-pbs:backup/ct/201/2026-07-12T06:00:09Z``).
     """
     if not isinstance(volid, str) or ":" not in volid:
-        raise ValueError(f"'{volid}' is not a backup volume id")
+        raise ValueError(f"「{volid}」不是备份卷 ID")
     storage, path = volid.split(":", 1)
     if not storage or not path:
-        raise ValueError(f"'{volid}' is not a backup volume id")
+        raise ValueError(f"「{volid}」不是备份卷 ID")
 
     match = _VZDUMP_ARCHIVE_RE.search(path)
     if match:
@@ -11399,7 +11394,7 @@ def _parse_backup_volid(volid):
     if match:
         return storage, "qemu" if match.group(1) == "vm" else "lxc", int(match.group(2))
 
-    raise ValueError(f"Cannot determine the guest type of '{volid}'")
+    raise ValueError(f"无法识别「{volid}」的虚拟机或容器类型")
 
 
 def _restore_params(
@@ -11433,12 +11428,12 @@ def _restore_params(
 def api_backup_restore():
     """Restore a stored backup into a guest, optionally overwriting an existing one."""
     if DEMO_MODE:
-        return jsonify({"error": "Restoring backups is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法恢复备份"}), 403
     data = request.get_json(silent=True) or {}
     volid = (data.get("volid") or "").strip()
     node = (data.get("node") or "").strip()
     if not volid or not node:
-        return jsonify({"error": "volid and node are required"}), 400
+        return jsonify({"error": "必须提供备份卷 ID（volid）和节点"}), 400
 
     try:
         _, guest_type, source_vmid = _parse_backup_volid(volid)
@@ -11448,22 +11443,22 @@ def api_backup_restore():
     try:
         vmid = int(data["vmid"]) if str(data.get("vmid", "")).strip() else source_vmid
     except (TypeError, ValueError):
-        return jsonify({"error": "vmid must be a number"}), 400
+        return jsonify({"error": "VMID 必须为数字"}), 400
     if vmid < 100:
-        return jsonify({"error": "VMID must be >= 100"}), 400
+        return jsonify({"error": "VMID 必须大于或等于 100"}), 400
 
     # Overwriting is destructive, so it is never inferred: the caller has to ask
     # for it *and* name the VMID it expects to lose.
     force = data.get("force") is True
     if force and str(data.get("confirm_vmid", "")).strip() != str(vmid):
         return (
-            jsonify({"error": f"Overwriting VMID {vmid} must be confirmed explicitly"}),
+            jsonify({"error": f"必须明确确认覆盖 VMID {vmid}"}),
             400,
         )
 
     proxmox = get_proxmox_connection(node, auto_renew=True)
     if not proxmox:
-        return jsonify({"error": "Node not found"}), 404
+        return jsonify({"error": "找不到节点"}), 404
 
     params = _restore_params(
         guest_type,
@@ -11489,7 +11484,7 @@ def api_backup_restore():
             "node": node,
             "vmid": vmid,
             "type": guest_type,
-            "message": f"Restore into {vmid} started on {node}.",
+            "message": f"已在节点 {node} 上开始恢复 VMID {vmid}。",
         }
     )
 
@@ -11499,7 +11494,7 @@ def api_backup_guest(vmid):
     """Backups stored for a single guest, for the VM/container detail page."""
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
 
     storages = _backup_storages(proxmox)
     items = []
@@ -11567,9 +11562,9 @@ def _job_payload(data):
     schedule = (data.get("schedule") or "").strip()
     storage = (data.get("storage") or "").strip()
     if not schedule:
-        raise ValueError("schedule is required")
+        raise ValueError("请输入备份计划")
     if not storage:
-        raise ValueError("storage is required")
+        raise ValueError("请选择存储")
 
     params = {
         "schedule": schedule,
@@ -11586,12 +11581,12 @@ def _job_payload(data):
             params["exclude"] = exclude
     elif selection == "pool":
         if not data.get("pool"):
-            raise ValueError("pool is required")
+            raise ValueError("请选择资源池")
         params["pool"] = data["pool"]
     else:
         vmids = _csv_vmids(data.get("vmid"))
         if not vmids:
-            raise ValueError("select at least one guest")
+            raise ValueError("请至少选择一台虚拟机或容器")
         params["vmid"] = vmids
 
     for key in ("compress", "notes-template", "mailnotification", "mailto"):
@@ -11603,7 +11598,7 @@ def _job_payload(data):
         try:
             params["prune-backups"] = f"keep-last={int(keep)}"
         except ValueError:
-            raise ValueError("keep-last must be a number")
+            raise ValueError("保留最近备份数必须为数字")
     return params
 
 
@@ -11625,10 +11620,10 @@ _JOB_CLEARABLE = (
 def api_backup_job_create():
     """Create a scheduled backup job."""
     if DEMO_MODE:
-        return jsonify({"error": "Creating backup jobs is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法创建备份任务"}), 403
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     try:
         params = _job_payload(request.get_json(silent=True) or {})
     except ValueError as e:
@@ -11637,17 +11632,17 @@ def api_backup_job_create():
         proxmox.cluster.backup.post(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": "Backup job created."})
+    return jsonify({"success": True, "message": "已创建备份任务。"})
 
 
 @app.route("/api/backups/job/<job_id>", methods=["PUT"])
 def api_backup_job_update(job_id):
     """Replace a scheduled backup job's settings."""
     if DEMO_MODE:
-        return jsonify({"error": "Changing backup jobs is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法更改备份任务"}), 403
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     try:
         params = _job_payload(request.get_json(silent=True) or {})
     except ValueError as e:
@@ -11660,7 +11655,7 @@ def api_backup_job_update(job_id):
     except Exception as e:
         return _proxmox_error_response(e)
     if not job:
-        return jsonify({"error": f"Backup job {job_id} not found"}), 404
+        return jsonify({"error": f"找不到备份任务 {job_id}"}), 404
 
     stale = [k for k in _JOB_CLEARABLE if k in job and k not in params]
     if stale:
@@ -11669,22 +11664,22 @@ def api_backup_job_update(job_id):
         proxmox.cluster.backup(job_id).put(**params)
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Backup job {job_id} updated."})
+    return jsonify({"success": True, "message": f"已更新备份任务 {job_id}。"})
 
 
 @app.route("/api/backups/job/<job_id>", methods=["DELETE"])
 def api_backup_job_delete(job_id):
     """Delete a scheduled backup job. Stored backups are left untouched."""
     if DEMO_MODE:
-        return jsonify({"error": "Deleting backup jobs is disabled in demo mode"}), 403
+        return jsonify({"error": "演示模式下无法删除备份任务"}), 403
     proxmox = _any_proxmox()
     if not proxmox:
-        return jsonify({"error": "No Proxmox connection"}), 404
+        return jsonify({"error": "无法连接 Proxmox"}), 404
     try:
         proxmox.cluster.backup(job_id).delete()
     except Exception as e:
         return _proxmox_error_response(e)
-    return jsonify({"success": True, "message": f"Backup job {job_id} deleted."})
+    return jsonify({"success": True, "message": f"已删除备份任务 {job_id}。"})
 
 
 def _any_proxmox():

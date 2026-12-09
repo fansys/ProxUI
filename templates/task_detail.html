@@ -1,23 +1,23 @@
 {% extends "base.html" %}
 
-{% block title %}Task Details - Proxmox Manager{% endblock %}
+{% block title %}任务详情 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div x-data="taskDetail({{ item_id | tojson | forceescape }})">
     <div class="d-flex align-items-center flex-wrap gap-3 mb-3">
-        <a href="{{ url_for('tasks') }}" class="btn-x"><i class="bi bi-arrow-left"></i> Tasks</a>
+        <a href="{{ url_for('tasks') }}" class="btn-x"><i class="bi bi-arrow-left"></i> 任务</a>
         <div class="me-auto" style="min-width:0">
-            <div class="sec-title text-truncate" x-text="item ? title(item) : 'Task'"></div>
-            <div class="sec-sub" x-text="item ? (item.source === 'proxui' ? 'ProxUI job' : 'Proxmox task') : ''"></div>
+            <div class="sec-title text-truncate" x-text="item ? title(item) : '任务'"></div>
+            <div class="sec-sub" x-text="item ? (item.source === 'proxui' ? 'ProxUI 后台任务' : 'Proxmox 任务') : ''"></div>
         </div>
         <template x-if="item">
-            <span class="pill" :class="statusInfo(item).pill" x-text="item.status_text || statusInfo(item).label"></span>
+            <span class="pill" :class="statusInfo(item).pill" x-text="statusLabel(item)"></span>
         </template>
         <button class="btn-x" @click="load()" :disabled="loading">
-            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> Refresh
+            <i class="bi bi-arrow-clockwise" :class="loading && 'spin'"></i> 刷新
         </button>
         <template x-if="item && item.source === 'proxui' && !isActive(item)">
-            <button class="btn-x" @click="deleteJob()"><i class="bi bi-trash"></i> Delete</button>
+            <button class="btn-x" @click="deleteJob()"><i class="bi bi-trash"></i> 删除</button>
         </template>
     </div>
 
@@ -25,7 +25,7 @@
         <div class="alert alert-danger"><i class="bi bi-exclamation-triangle"></i> <span x-text="error"></span></div>
     </template>
     <template x-if="loading && !item && !error">
-        <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> Loading...</div>
+        <div class="text-center p-4"><div class="spinner-border spinner-border-sm" role="status"></div> 正在加载…</div>
     </template>
 
     <template x-if="item">
@@ -34,28 +34,28 @@
                 <div class="cx-body">
                     <div class="row g-3" style="font-size:13px">
                         <div class="col-6 col-md-3">
-                            <div class="text-faint">Node</div>
+                            <div class="text-faint">节点</div>
                             <div x-text="item.node || '—'"></div>
                         </div>
                         <div class="col-6 col-md-3">
-                            <div class="text-faint">Guest</div>
+                            <div class="text-faint">虚拟机或容器</div>
                             <template x-if="vmUrl(item)"><a :href="vmUrl(item)" x-text="item.vmid"></a></template>
                             <template x-if="!vmUrl(item)"><div x-text="item.target || item.vmid || '—'"></div></template>
                         </div>
                         <div class="col-6 col-md-3">
-                            <div class="text-faint">Started</div>
+                            <div class="text-faint">开始时间</div>
                             <div class="mono" x-text="fmtDateTime(item.started_at)"></div>
                         </div>
                         <div class="col-6 col-md-3">
-                            <div class="text-faint">Duration</div>
+                            <div class="text-faint">耗时</div>
                             <div class="mono" x-text="duration(item) || '—'"></div>
                         </div>
                         <div class="col-6 col-md-3" x-show="item.user">
-                            <div class="text-faint">User</div>
+                            <div class="text-faint">用户</div>
                             <div class="mono" x-text="item.user"></div>
                         </div>
                         <div class="col-12 col-md-9" x-show="item.source === 'pve'">
-                            <div class="text-faint">Task ID</div>
+                            <div class="text-faint">任务 ID</div>
                             <div class="mono text-break" style="font-size:11px" x-text="item.id"></div>
                         </div>
                     </div>
@@ -71,7 +71,7 @@
                         </div>
                     </template>
                     <template x-if="item.error">
-                        <div class="alert alert-danger mt-3 mb-0"><strong>Error:</strong> <span x-text="item.error"></span></div>
+                        <div class="alert alert-danger mt-3 mb-0"><strong>错误：</strong> <span x-text="item.error"></span></div>
                     </template>
                 </div>
             </div>
@@ -80,10 +80,10 @@
             <template x-if="item.source === 'pve'">
                 <div class="card-x">
                     <div class="cx-head">
-                        <i class="bi bi-terminal" style="color:var(--accent)"></i><span class="cx-title">Task log</span>
-                        <small class="text-faint ms-auto" x-show="item.log_truncated">Showing the last 20000 lines</small>
+                        <i class="bi bi-terminal" style="color:var(--accent)"></i><span class="cx-title">任务日志</span>
+                        <small class="text-faint ms-auto" x-show="item.log_truncated">显示最后 20,000 行</small>
                     </div>
-                    <pre class="task-log" x-ref="log" x-text="(item.log || []).join('\n') || 'No output'"></pre>
+                    <pre class="task-log" x-ref="log" x-text="(item.log || []).join('\n') || '没有输出'"></pre>
                 </div>
             </template>
 
@@ -91,9 +91,9 @@
             <template x-if="item.source === 'proxui'">
                 <div class="card-x">
                     <div class="cx-head">
-                        <i class="bi bi-list-ol" style="color:var(--accent)"></i><span class="cx-title">Steps</span>
+                        <i class="bi bi-list-ol" style="color:var(--accent)"></i><span class="cx-title">执行步骤</span>
                     </div>
-                    <pre class="task-log" x-ref="log" x-text="(item.steps || []).join('\n') || 'No steps recorded'"></pre>
+                    <pre class="task-log" x-ref="log" x-text="(item.steps || []).join('\n') || '没有记录执行步骤'"></pre>
                 </div>
             </template>
 
@@ -101,25 +101,25 @@
                 <div class="card-x">
                     <div class="cx-head">
                         <i class="bi bi-diagram-3" style="color:var(--accent)"></i>
-                        <span class="cx-title">Proxmox tasks</span>
+                        <span class="cx-title">Proxmox 子任务</span>
                         <small class="text-faint" x-text="'(' + item.children.length + ')'"></small>
                     </div>
                     <div class="cx-body flush">
                         <template x-if="!item.children.length">
-                            <div class="empty-hint"><i class="bi bi-info-circle"></i> This job has not started any Proxmox tasks</div>
+                            <div class="empty-hint"><i class="bi bi-info-circle"></i> 此任务尚未启动任何 Proxmox 子任务</div>
                         </template>
                         <template x-for="child in item.children" :key="child.id">
                             <div class="border-bottom">
                                 <div class="d-flex align-items-center gap-2 px-3 py-2">
                                     <button class="btn btn-sm btn-link p-0 text-reset" @click="toggleChild(child.id)"
-                                            :title="openLogs[child.id] ? 'Hide log' : 'Show log'">
+                                            :title="openLogs[child.id] ? '隐藏日志' : '显示日志'">
                                         <i class="bi" :class="openLogs[child.id] ? 'bi-chevron-down' : 'bi-chevron-right'"></i>
                                     </button>
                                     <span class="pill" :class="statusInfo(child).pill" x-text="statusInfo(child).label"></span>
                                     <span class="nm" x-text="title(child)"></span>
                                     <span class="text-faint" style="font-size:12px" x-text="child.node"></span>
                                     <span class="text-faint mono ms-auto" style="font-size:12px" x-text="duration(child)"></span>
-                                    <a :href="detailUrl(child)" title="Open task"><i class="bi bi-box-arrow-up-right"></i></a>
+                                    <a :href="detailUrl(child)" title="打开任务"><i class="bi bi-box-arrow-up-right"></i></a>
                                 </div>
                                 <template x-if="openLogs[child.id]">
                                     <pre class="task-log mx-3 mb-2" x-text="childLog(child.id)"></pre>
@@ -132,7 +132,7 @@
 
             <template x-if="item.source === 'proxui' && item.result">
                 <div class="card-x">
-                    <div class="cx-head"><i class="bi bi-check2-square" style="color:var(--accent)"></i><span class="cx-title">Result</span></div>
+                    <div class="cx-head"><i class="bi bi-check2-square" style="color:var(--accent)"></i><span class="cx-title">结果</span></div>
                     <pre class="task-log" x-text="JSON.stringify(item.result, null, 2)"></pre>
                 </div>
             </template>
@@ -158,6 +158,12 @@
       detailUrl: ProxUtils.activityUrl,
       vmUrl: ProxUtils.activityVmUrl,
       statusInfo: ProxUtils.activityStatus,
+      statusLabel(item) {
+        if (item.source === 'pve' && item.status === 'failed' && item.status_text) {
+          return item.status_text;
+        }
+        return this.statusInfo(item).label;
+      },
       duration: ProxUtils.activityDuration,
       isActive: ProxUtils.activityIsActive,
       fmtDateTime: ProxUtils.formatDateTime,
@@ -199,18 +205,18 @@
       childLog(id) {
         const entry = this.openLogs[id];
         if (!entry) return '';
-        if (entry.loading) return 'Loading...';
-        if (entry.error) return 'Error: ' + entry.error;
-        return entry.lines.join('\n') || 'No output';
+        if (entry.loading) return '正在加载…';
+        if (entry.error) return '错误：' + entry.error;
+        return entry.lines.join('\n') || '没有输出';
       },
 
       async deleteJob() {
-        if (!confirm('Delete this job from the list?')) return;
+        if (!confirm('确定要从列表中删除此任务吗？')) return;
         try {
           await ProxUtils.apiJson(`/api/jobs/${encodeURIComponent(this.itemId)}`, { method: 'DELETE' });
           window.location.href = '{{ url_for("tasks") }}';
         } catch (e) {
-          ProxUtils.notify('Error deleting job: ' + e.message, 'error');
+          ProxUtils.notify('删除任务失败：' + e.message, 'error');
         }
       },
 

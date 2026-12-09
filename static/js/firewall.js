@@ -3,7 +3,7 @@
 import * as U from './utils.js';
 
 const LOG_LEVELS = ['emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info', 'debug', 'nolog'];
-const POLICY_LABELS = { policy_in: 'Input policy', policy_out: 'Output policy', policy_forward: 'Forward policy' };
+const POLICY_LABELS = { policy_in: '入站策略', policy_out: '出站策略', policy_forward: '转发策略' };
 const RULE_TEXT_FIELDS = ['macro', 'proto', 'source', 'dest', 'sport', 'dport', 'iface', 'icmp-type', 'comment', 'log'];
 
 function emptyRule() {
@@ -48,7 +48,7 @@ export function firewallPanel(scope, node, vmid, group = '') {
       const parts = [];
       if (r.dport) parts.push(r.dport);
       if (r.sport) parts.push('from ' + r.sport);
-      return parts.join(' ') || 'any';
+      return parts.join(' ') || '任意';
     },
 
     async load() {
@@ -82,7 +82,7 @@ export function firewallPanel(scope, node, vmid, group = '') {
         this.groups = c.groups || [];
         this.addresses = c.addresses || [];
       } catch (e) {
-        U.notify('Could not load firewall macros: ' + e.message, 'error');
+        U.notify('无法加载防火墙宏：' + e.message, 'error');
       }
     },
 
@@ -93,7 +93,7 @@ export function firewallPanel(scope, node, vmid, group = '') {
         U.notify(okMsg || r.message, 'success');
         return true;
       } catch (e) {
-        U.notify('Firewall: ' + e.message, 'error');
+        U.notify('防火墙：' + e.message, 'error');
         return false;
       } finally {
         this.busy = false;
@@ -114,26 +114,25 @@ export function firewallPanel(scope, node, vmid, group = '') {
 
     askToggle() {
       const turnOn = !this.enabled;
-      const where = this.scope === 'cluster' ? 'the datacenter' : this.scope === 'node' ? `node ${node}` : `guest ${vmid}`;
+      const where = this.scope === 'cluster' ? '数据中心' : this.scope === 'node' ? `节点 ${node}` : `虚拟机或容器 ${vmid}`;
       let warn = '';
       if (turnOn && this.scope === 'cluster') {
         // With the datacenter firewall on and the default DROP input policy,
         // only the cluster network keeps access to 8006/22 — ProxUI included.
-        warn = 'With the default input policy (DROP), Proxmox only allows the web API (8006) and SSH from the ' +
-          "cluster's local network. If ProxUI or your browser reaches the nodes from another network, " +
-          'add an ACCEPT rule for it first or you will lose access.';
+        warn = '默认入站策略为 DROP 时，Proxmox 只允许集群本地网络访问 Web API（8006）和 SSH。' +
+          '如果 ProxUI 或浏览器从其他网络访问节点，请先为该网络添加 ACCEPT 规则，以免失去访问权限。';
       } else if (turnOn && this.scope === 'guest' && (this.options.policy_in ?? this.defaults.policy_in) !== 'ACCEPT') {
-        warn = 'Incoming traffic not matched by a rule will be dropped.';
+        warn = '未匹配任何规则的入站流量将被丢弃。';
       }
       this._ask({
-        title: turnOn ? 'Enable firewall' : 'Disable firewall',
-        body: `${turnOn ? 'Enable' : 'Disable'} the firewall for ${where}?`,
+        title: turnOn ? '启用防火墙' : '禁用防火墙',
+        body: `${turnOn ? '启用' : '禁用'}${where}的防火墙？`,
         warn,
-        label: turnOn ? 'Enable' : 'Disable',
+        label: turnOn ? '启用' : '禁用',
         danger: !turnOn,
         run: () => this._run(() => U.apiJson(`${base}/options`,
           json('PUT', { enable: turnOn, digest: this.digest })),
-          turnOn ? 'Firewall enabled.' : 'Firewall disabled.'),
+          turnOn ? '防火墙已启用。' : '防火墙已禁用。'),
       });
     },
 
@@ -158,7 +157,7 @@ export function firewallPanel(scope, node, vmid, group = '') {
 
     async saveRule() {
       const f = { ...this.form };
-      if (f.type === 'group' && !f.action) { this.formError = 'Choose a security group.'; return; }
+      if (f.type === 'group' && !f.action) { this.formError = '请选择安全组。'; return; }
       if (f.type !== 'group' && !['ACCEPT', 'DROP', 'REJECT'].includes(f.action)) f.action = 'ACCEPT';
       if (f.type === 'group') {
         for (const k of ['macro', 'proto', 'source', 'dest', 'sport', 'dport', 'icmp-type', 'log']) f[k] = '';
@@ -195,12 +194,12 @@ export function firewallPanel(scope, node, vmid, group = '') {
     },
 
     askDelete(r) {
-      const what = r.macro || r.proto || 'any';
+      const what = r.macro || r.proto || '任意';
       this._ask({
-        title: 'Delete firewall rule',
-        body: `Delete rule #${r.pos} (${r.type} ${r.action} ${what})?`,
+        title: '删除防火墙规则',
+        body: `删除规则 #${r.pos}（${r.type} ${r.action} ${what}）？`,
         warn: '',
-        label: 'Delete',
+        label: '删除',
         danger: true,
         run: () => this._run(() => U.apiJson(
           `${base}/rules/${r.pos}?digest=${encodeURIComponent(r.digest || '')}`, { method: 'DELETE' })),

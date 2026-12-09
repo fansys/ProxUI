@@ -1,19 +1,19 @@
 {% extends "base.html" %}
 
-{% block title %}Maintenance - Proxmox Manager{% endblock %}
+{% block title %}维护 - Proxmox 管理器{% endblock %}
 
 {% block content %}
 <div class="mb-4">
-    <div class="sec-title">Maintenance</div>
-    <div class="sec-sub">Node updates for {{ current_cluster.name }}</div>
+    <div class="sec-title">维护</div>
+    <div class="sec-sub">{{ current_cluster.name }} 的节点更新</div>
 </div>
 
 <div x-data="maintenanceApp({{ nodes|tojson|forceescape }}, {{ current_cluster.id|tojson|forceescape }})">
     <div class="d-flex align-items-center gap-2 mb-2">
-        <div class="sec-title" style="font-size:14px"><i class="bi bi-arrow-repeat me-1" style="color:var(--accent)"></i>Node Updates</div>
-        <span class="sec-sub">&middot; <span x-text="totalPending"></span> packages pending across <span x-text="nodesPending"></span> nodes</span>
+        <div class="sec-title" style="font-size:14px"><i class="bi bi-arrow-repeat me-1" style="color:var(--accent)"></i>节点更新</div>
+        <span class="sec-sub">&middot; <span x-text="nodesPending"></span> 个节点有 <span x-text="totalPending"></span> 个待更新的软件包</span>
         <button class="btn-x sm ms-auto" @click="refreshAll()" :disabled="anyRefreshing">
-            <i class="bi bi-arrow-clockwise" :class="anyRefreshing && 'spin'"></i> Refresh all
+            <i class="bi bi-arrow-clockwise" :class="anyRefreshing && 'spin'"></i> 全部刷新
         </button>
     </div>
 
@@ -26,15 +26,15 @@
                         <span class="cx-title" x-text="n.node"></span>
                         <span class="pill ms-2"
                               :class="!n.online ? 'err' : (n.updates.length === 0 ? 'ok' : 'maint')"
-                              x-text="!n.online ? 'Offline' : (n.updates.length === 0 ? 'Up to date' : n.updates.length + ' pending')"></span>
-                        <span class="pill err" x-show="n.rebootRequired"><span class="d"></span>Reboot required</span>
-                        <button class="icon-btn ms-auto" style="width:30px;height:30px;font-size:14px" @click="refresh(n)" :disabled="n.refreshing" title="Refresh">
+                              x-text="!n.online ? '离线' : (n.updates.length === 0 ? '已是最新' : n.updates.length + ' 项待更新')"></span>
+                        <span class="pill err" x-show="n.rebootRequired"><span class="d"></span>需要重启</span>
+                        <button class="icon-btn ms-auto" style="width:30px;height:30px;font-size:14px" @click="refresh(n)" :disabled="n.refreshing" title="刷新">
                             <i class="bi bi-arrow-clockwise" :class="n.refreshing && 'spin'"></i>
                         </button>
                     </div>
                     <div class="cx-body">
                         <template x-if="!n.online">
-                            <div class="text-danger" style="font-size:12.5px"><i class="bi bi-exclamation-triangle me-1"></i><span x-text="n.error || 'Could not reach this node.'"></span></div>
+                            <div class="text-danger" style="font-size:12.5px"><i class="bi bi-exclamation-triangle me-1"></i><span x-text="n.error || '无法连接此节点。'"></span></div>
                         </template>
 
                         <template x-if="n.online && n.error">
@@ -45,7 +45,7 @@
                             <div>
                                 <div class="d-flex gap-4 mb-2" x-show="n.updates.length > 0">
                                     <div>
-                                        <div class="text-faint" style="font-size:10.5px;text-transform:uppercase;font-weight:700">Packages</div>
+                                        <div class="text-faint" style="font-size:10.5px;text-transform:uppercase;font-weight:700">软件包</div>
                                         <div style="font-size:18px;font-weight:750" x-text="n.updates.length"></div>
                                     </div>
                                 </div>
@@ -63,12 +63,12 @@
                                     </div>
                                 </template>
                                 <div class="text-faint" style="font-size:12.5px" x-show="n.updates.length === 0">
-                                    <i class="bi bi-check-circle me-1" style="color:var(--ok)"></i>All packages current.
+                                    <i class="bi bi-check-circle me-1" style="color:var(--ok)"></i>所有软件包均已是最新版本。
                                 </div>
 
                                 <template x-if="n.rebootRequired">
                                     <div class="text-faint" style="font-size:11px;margin-top:8px">
-                                        Reboot needed for: <span class="mono" x-text="(n.rebootPackages || []).join(', ') || 'kernel/library update'"></span>
+                                        需要重启才能应用： <span class="mono" x-text="(n.rebootPackages || []).join(', ') || '内核或系统库更新'"></span>
                                     </div>
                                 </template>
 
@@ -76,21 +76,21 @@
                                 <div class="d-flex flex-wrap gap-2">
                                     <button class="btn-x sm primary" @click="applyUpdates(n)" :disabled="n.applying || n.updates.length === 0">
                                         <i class="bi" :class="n.applying ? 'bi-hourglass-split' : 'bi-download'"></i>
-                                        <span x-text="n.applying ? 'Applying...' : 'Apply updates'"></span>
+                                        <span x-text="n.applying ? '正在安装…' : '安装更新'"></span>
                                     </button>
                                     <button class="btn-x sm danger" @click="reboot(n)" :disabled="n.rebooting" x-show="n.rebootRequired">
                                         <i class="bi" :class="n.rebooting ? 'bi-hourglass-split' : 'bi-arrow-clockwise'"></i>
-                                        <span x-text="n.rebooting ? 'Rebooting...' : 'Reboot node'"></span>
+                                        <span x-text="n.rebooting ? '正在重启…' : '重启节点'"></span>
                                     </button>
                                     <button class="btn-x sm ms-auto" @click="n.logOpen = !n.logOpen" x-show="n.job">
-                                        <i class="bi bi-terminal"></i> <span x-text="n.logOpen ? 'Hide log' : 'View log'"></span>
+                                        <i class="bi bi-terminal"></i> <span x-text="n.logOpen ? '隐藏日志' : '查看日志'"></span>
                                     </button>
                                 </div>
 
                                 <template x-if="n.logOpen && n.job">
                                     <div class="mt-3">
                                         <div class="d-flex align-items-center gap-2 mb-1">
-                                            <span class="pill" :class="n.job.status === 'failed' ? 'err' : (n.job.status === 'completed' ? 'ok' : 'maint')" x-text="n.job.status"></span>
+                                            <span class="pill" :class="n.job.status === 'failed' ? 'err' : (n.job.status === 'completed' ? 'ok' : 'maint')" x-text="jobStatus(n.job.status)"></span>
                                             <span class="text-faint" style="font-size:11px" x-text="n.job.current_step"></span>
                                         </div>
                                         <div class="mono" style="max-height:220px;overflow:auto;background:var(--bg-elev);border:1px solid var(--border-soft);border-radius:var(--radius-sm);padding:8px;font-size:11px;white-space:pre-wrap" x-ref="log">
@@ -105,7 +105,7 @@
             </div>
         </template>
         <template x-if="nodes.length === 0">
-            <div class="col-12"><div class="empty-hint"><i class="bi bi-inbox" style="font-size:26px"></i><div class="mt-2">No nodes in this cluster.</div></div></div>
+            <div class="col-12"><div class="empty-hint"><i class="bi bi-inbox" style="font-size:26px"></i><div class="mt-2">此集群没有节点。</div></div></div>
         </template>
     </div>
 </div>

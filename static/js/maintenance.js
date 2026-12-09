@@ -29,6 +29,10 @@ export function maintenanceApp(initialNodes, clusterId) {
       return this.nodes.some(n => n.refreshing);
     },
 
+    jobStatus(status) {
+      return ProxUtils.activityStatus({ status: status === "completed" ? "ok" : status }).label;
+    },
+
     async refresh(n) {
       n.refreshing = true;
       try {
@@ -62,7 +66,7 @@ export function maintenanceApp(initialNodes, clusterId) {
     },
 
     async applyUpdates(n) {
-      if (!confirm(`Apply ${n.updates.length} pending update(s) on ${n.node}?\n\nThis runs "apt-get update && apt-get dist-upgrade" non-interactively over SSH, then removes unused packages and cleans the apt cache.`)) return;
+      if (!confirm(`在节点 ${n.node} 上安装 ${n.updates.length} 项更新？\n\n将通过 SSH 以非交互方式运行 apt-get update 和 apt-get dist-upgrade，然后移除不再使用的软件包并清理 APT 缓存。`)) return;
       n.applying = true;
       n.logOpen = true;
       n.job = null;
@@ -72,7 +76,7 @@ export function maintenanceApp(initialNodes, clusterId) {
         this._pollJob(n);
       } catch (e) {
         n.applying = false;
-        ProxUtils.notify("Failed to start upgrade: " + e.message, "error");
+        ProxUtils.notify("启动更新失败：" + e.message, "error");
       }
     },
 
@@ -89,7 +93,7 @@ export function maintenanceApp(initialNodes, clusterId) {
               n.rebootPackages = job.result.reboot_packages || [];
               await this.refresh(n);
             } else if (job.status === "failed") {
-              ProxUtils.notify(`Update failed on ${n.node}: ${job.error || "unknown error"}`, "error");
+              ProxUtils.notify(`节点 ${n.node} 更新失败：${job.error || "未知错误"}`, "error");
             }
             return;
           }
@@ -102,14 +106,14 @@ export function maintenanceApp(initialNodes, clusterId) {
     },
 
     async reboot(n) {
-      if (!confirm(`Reboot node ${n.node} now?\n\nThis restarts the physical/virtual host immediately. Running VMs and containers on this node will be interrupted unless HA-managed or migrated first.`)) return;
+      if (!confirm(`立即重启节点 ${n.node}？\n\n宿主机将立即重启。此节点上正在运行的虚拟机和容器会中断，受高可用管理或已提前迁移的实例除外。`)) return;
       n.rebooting = true;
       try {
         const r = await ProxUtils.apiJson(`/api/node/${n.node}/reboot`, { method: "POST" });
-        ProxUtils.notify(r.message || `Reboot sent to ${n.node}`, "success");
+        ProxUtils.notify(r.message || `已向节点 ${n.node} 发送重启命令。`, "success");
         n.rebootRequired = false;
       } catch (e) {
-        ProxUtils.notify("Reboot failed: " + e.message, "error");
+        ProxUtils.notify("重启失败：" + e.message, "error");
       } finally {
         n.rebooting = false;
       }

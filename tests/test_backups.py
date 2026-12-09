@@ -225,7 +225,7 @@ class TestBackupEndpoints(BackupsTestCase):
         response = self.client.post("/api/backups/job/job-1/run")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("no guests", response.get_json()["error"])
+        self.assertIn("未选择任何虚拟机或容器", response.get_json()["error"])
 
     def test_run_job_404s_for_an_unknown_job(self):
         self.proxmox.cluster.backup.get.return_value = []
@@ -270,7 +270,7 @@ class TestBackupEndpoints(BackupsTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("storage is required", response.get_json()["error"])
+        self.assertIn("请选择存储", response.get_json()["error"])
 
     def test_toggle_job_sends_the_requested_state(self):
         response = self.client.post(
@@ -408,7 +408,7 @@ class TestJobCrudEndpoints(BackupsTestCase):
         response = self.client.post("/api/backups/job", json={"storage": "pbs"})
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("schedule is required", response.get_json()["error"])
+        self.assertIn("请输入备份计划", response.get_json()["error"])
 
     def test_update_deletes_properties_the_form_no_longer_sets(self):
         self.proxmox.cluster.backup.get.return_value = [

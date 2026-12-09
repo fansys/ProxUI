@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark" data-bs-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Shell - {{ target_name }} | Proxmox Manager</title>
+    <title>终端 - {{ target_name }} | Proxmox 管理器</title>
     <script>
         window.PROXUI_CSRF_TOKEN = "{{ csrf_token() }}";
     </script>
@@ -139,7 +139,7 @@
     <div id="shell-container" x-data="shellToolbar()">
         <div id="console-toolbar" class="vnc-bar">
             <div id="console-status" class="vnc-left">
-                <a href="{{ back_url }}" class="btn btn-sm btn-outline-secondary" title="Back">
+                <a href="{{ back_url }}" class="btn btn-sm btn-outline-secondary" title="返回">
                     <i class="bi bi-arrow-left"></i>
                 </a>
                 <span class="status-indicator" id="status-indicator" :class="state"></span>
@@ -151,13 +151,13 @@
             </div>
             <div class="toolbar-actions vnc-tools">
                 <span class="text-muted small" id="status-text" x-text="statusText"></span>
-                <button class="btn btn-sm btn-outline-secondary" @click="pasteToTerm()" title="Paste">
+                <button class="btn btn-sm btn-outline-secondary" @click="pasteToTerm()" title="粘贴">
                     <i class="bi bi-clipboard-plus"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-secondary" @click="toggleFullscreen()" title="Fullscreen">
+                <button class="btn btn-sm btn-outline-secondary" @click="toggleFullscreen()" title="全屏">
                     <i class="bi bi-arrows-fullscreen"></i>
                 </button>
-                <button class="btn btn-sm btn-outline-warning" @click="doReconnect()" title="Reconnect">
+                <button class="btn btn-sm btn-outline-warning" @click="doReconnect()" title="重新连接">
                     <i class="bi bi-arrow-clockwise"></i>
                 </button>
             </div>
@@ -167,14 +167,14 @@
             <div id="terminal"></div>
             <div id="shell-overlay" x-cloak x-show="overlayVisible">
                 <div class="spinner-border text-primary" role="status" x-cloak x-show="state === 'connecting'">
-                    <span class="visually-hidden">Loading...</span>
+                    <span class="visually-hidden">正在加载…</span>
                 </div>
                 <div class="msg" x-text="overlayText"></div>
                 <button class="btn btn-primary" x-cloak x-show="canRetry" @click="doReconnect()">
-                    <i class="bi bi-arrow-clockwise"></i> Retry
+                    <i class="bi bi-arrow-clockwise"></i> 重试
                 </button>
                 <a class="btn btn-primary" x-cloak x-show="canOpenConsole" :href="consoleUrl">
-                    <i class="bi bi-display"></i> Open graphical console
+                    <i class="bi bi-display"></i> 打开图形控制台
                 </a>
             </div>
         </div>
@@ -190,7 +190,7 @@
                 const el = document.createElement('script');
                 el.src = src;
                 el.onload = resolve;
-                el.onerror = () => reject(new Error('Failed to load ' + src));
+                el.onerror = () => reject(new Error('加载失败：' + src));
                 document.head.appendChild(el);
             });
         }
@@ -251,7 +251,7 @@
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok || !data.success) {
-                const error = new Error(data.error || 'Failed to open a terminal session');
+                const error = new Error(data.error || '无法打开终端会话');
                 // No serial port, or token auth: retrying cannot help, but the
                 // graphical console can still get the user in.
                 error.offerConsole = !!(data.no_serial || data.token_auth);
@@ -297,13 +297,13 @@
 
         async function connect() {
             if (tokenAuth) {
-                setState('disconnected', 'Unavailable', tokenAuthMessage, false, !!consoleUrl);
+                setState('disconnected', '不可用', tokenAuthMessage, false, !!consoleUrl);
                 return;
             }
 
             disconnect();
             closedByUs = false;
-            setState('connecting', 'Connecting...', 'Opening terminal session...', false);
+            setState('connecting', '正在连接…', '正在打开终端会话…', false);
 
             let session;
             try {
@@ -311,7 +311,7 @@
                 session = await getSession();
             } catch (error) {
                 const offerConsole = !!error.offerConsole && !!consoleUrl;
-                setState('disconnected', 'Failed', error.message, !error.offerConsole, offerConsole);
+                setState('disconnected', '连接失败', error.message, !error.offerConsole, offerConsole);
                 return;
             }
 
@@ -322,7 +322,7 @@
             ws = socket;
 
             socket.onopen = () => {
-                setState('connected', 'Connected', null, false);
+                setState('connected', '已连接', null, false);
                 fitAddon.fit();
                 sendResize();
                 term.focus();
@@ -344,8 +344,8 @@
                 clearInterval(pingTimer);
                 pingTimer = null;
                 if (ws === socket && !closedByUs) {
-                    setState('disconnected', 'Disconnected',
-                        'The terminal session ended. Reconnect to start a new one.', true);
+                    setState('disconnected', '连接已断开',
+                        '终端会话已结束，请重新连接。', true);
                 }
             };
         }
@@ -355,8 +355,8 @@
         function register() {
             window.Alpine.data('shellToolbar', () => ({
                 state: 'connecting',
-                statusText: 'Connecting...',
-                overlayText: 'Opening terminal session...',
+                statusText: '正在连接…',
+                overlayText: '正在打开终端会话…',
                 overlayVisible: true,
                 canOpenConsole: false,
                 consoleUrl,
@@ -389,7 +389,7 @@
                     try {
                         text = await navigator.clipboard.readText();
                     } catch {
-                        text = prompt('Text to paste into the terminal:') || '';
+                        text = prompt('请输入要粘贴到终端的文本：') || '';
                     }
                     if (text) sendInput(text);
                 },
